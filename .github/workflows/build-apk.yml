@@ -8,7 +8,12 @@ name: Build APK
 #
 #   gh workflow run build-apk.yml --ref <branch>
 #
-# The release workflow also calls this workflow to build the release APK.
+# The release and nightly workflows also call this workflow to build their APKs.
+#
+# Each build gets a versionCode from the UTC time of the build, as YYMMDDHH. Stable
+# and nightly builds share this scheme, so a newer build always upgrades an older
+# one. The artifact also holds release-meta.json, which the in-app updater reads
+# (see app/src/main/java/com/zangetsu101/pass/update/GitHubReleaseSource.kt).
 on:
   workflow_dispatch:
   workflow_call:
@@ -18,6 +23,21 @@ on:
         # This workflow has no outputs: GitHub drops a job output that contains
         # a secret value, and this job reads the signing secrets.
         description: File name of the APK. If empty, the name is pass-android-<versionName>-<short SHA>.apk.
+        type: string
+        required: false
+        default: ""
+      version-code:
+        description: The versionCode. If empty, the versionCode is the UTC time as YYMMDDHH.
+        type: string
+        required: false
+        default: ""
+      version-name:
+        description: The versionName. If empty, the versionName comes from app/build.gradle.kts.
+        type: string
+        required: false
+        default: ""
+      ref:
+        description: The commit to build. If empty, the commit is the one that started the workflow.
         type: string
         required: false
         default: ""
@@ -34,19 +54,32 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
-      - name: Set the APK name
+      - name: Set the APK name and version
         id: name
         env:
           APK_NAME: ${{ inputs.apk-name }}
+          VERSION_CODE: ${{ inputs.version-code }}
+          VERSION_NAME: ${{ inputs.version-name }}
         run: |
+          version_code="${VERSION_CODE:-$(date -u +%y%m%d%H)}"
+          if ! [[ "$version_code" =~ ^[0-9]{1,9}$ ]]; then
+            echo "::error::The versionCode \"$version_code\" is not a positive number."
+            exit 1
+          fi
+          version_name="${VERSION_NAME:-$(.github/scripts/version-name.sh)}"
           apk="$APK_NAME"
           if [ -z "$apk" ]; then
-            version_name="$(.github/scripts/version-name.sh)"
             apk="pass-android-$version_name-$(git rev-parse --short=7 HEAD).apk"
           fi
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
-          echo "artifact=${apk%.apk}" >> "$GITHUB_OUTPUT"
+          {
+            echo "apk=$apk"
+            echo "artifact=${apk%.apk}"
+            echo "version-code=$version_code"
+            echo "version-name=$version_name"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Write the signing config
         env:
@@ -89,7 +122,10 @@ jobs:
           cache-read-only: true
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease --console=plain
+        env:
+          VERSION_CODE: ${{ steps.name.outputs.version-code }}
+          VERSION_NAME: ${{ steps.name.outputs.version-name }}
+        run: ./gradlew :app:assembleRelease -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --console=plain
 
       - name: Verify the APK signature
         env:
@@ -104,6 +140,19 @@ jobs:
           fi
           sha256sum "$APK" > "$APK.sha256"
 
+      - name: Write the release metadata
+        env:
+          APK: ${{ steps.name.outputs.apk }}
+          VERSION_CODE: ${{ steps.name.outputs.version-code }}
+          VERSION_NAME: ${{ steps.name.outputs.version-name }}
+        run: |
+          jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg apk "$APK" \
+            '{versionCode: $versionCode, versionName: $versionName, apk: $apk}' > release-meta.json
+          cat release-meta.json
+
       - name: Remove signing files
         if: always()
         run: rm -f release.keystore keystore.properties
@@ -115,6 +164,7 @@ jobs:
           path: |
             ${{ steps.name.outputs.apk }}
             ${{ steps.name.outputs.apk }}.sha256
+            release-meta.json
           if-no-files-found: error
           # The APK is signed with the release key. Do not keep it longer than a test needs.
           retention-days: 7

@@ -137,4 +137,37 @@ class AppPreferencesTest {
             assertTrue(prefs.defaultViewTree.first())
             assertEquals(-1L, prefs.sessionLastTouched.first())
         }
+
+    @Test
+    fun `update preferences default to no channel, no check and no dismissed release`() =
+        testScope.runTest {
+            assertNull(prefs.updateChannel.first())
+            assertEquals(0L, prefs.lastUpdateCheckEpochMs.first())
+            assertEquals(0L, prefs.dismissedUpdateVersionCode.first())
+            assertNull(prefs.knownUpdateJson.first())
+        }
+
+    @Test
+    fun `a new update channel forgets the result of the last check`() =
+        testScope.runTest {
+            prefs.setUpdateCheckResult(1_700_000_000_000L, "{}")
+            prefs.setDismissedUpdateVersionCode(26112800)
+
+            prefs.setUpdateChannel("nightly")
+
+            assertEquals("nightly", prefs.updateChannel.first())
+            assertEquals(0L, prefs.lastUpdateCheckEpochMs.first())
+            assertNull(prefs.knownUpdateJson.first())
+            assertEquals(26112800L, prefs.dismissedUpdateVersionCode.first())
+        }
+
+    @Test
+    fun `a check without an update removes the known release`() =
+        testScope.runTest {
+            prefs.setUpdateCheckResult(1L, "{}")
+            prefs.setUpdateCheckResult(2L, null)
+
+            assertEquals(2L, prefs.lastUpdateCheckEpochMs.first())
+            assertNull(prefs.knownUpdateJson.first())
+        }
 }

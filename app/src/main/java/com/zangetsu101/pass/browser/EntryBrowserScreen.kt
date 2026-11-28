@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.AccountTree
@@ -42,8 +43,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -63,6 +66,10 @@ import com.zangetsu101.pass.ui.components.PassTextField
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
+import com.zangetsu101.pass.update.UpdateBanner
+import com.zangetsu101.pass.update.UpdateSheets
+import com.zangetsu101.pass.update.UpdateViewModel
+import com.zangetsu101.pass.update.tone
 import kotlinx.coroutines.delay
 import java.time.Duration
 import java.time.Instant
@@ -70,6 +77,8 @@ import java.time.Instant
 @Composable
 fun EntryBrowserScreen(
     viewModel: EntryBrowserViewModel,
+    // Null in the autofill search, which shows no updates.
+    updateViewModel: UpdateViewModel? = null,
     onNavigateToEntryDetail: (PassEntry) -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
     onNavigateToSyncPanel: () -> Unit = {},
@@ -79,6 +88,9 @@ fun EntryBrowserScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val sync by viewModel.syncState.collectAsState()
+    val update = updateViewModel?.state?.collectAsState()?.value
+    val showSettingsDot = update?.showSettingsDot == true
+    var updateNotesOpen by remember { mutableStateOf(false) }
     val chipBusy = state.syncing || sync.command != null
     val lastSync = sync.status.lastSyncTime
     val now by produceState(Instant.now(), lastSync) {
@@ -195,12 +207,24 @@ fun EntryBrowserScreen(
                         )
                     }
                     IconButton(onClick = onNavigateToSettings) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = "settings",
-                            tint = PassColorsDark.TextDim,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Box {
+                            Icon(
+                                Icons.Default.Settings,
+                                contentDescription = "settings",
+                                tint = PassColorsDark.TextDim,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            if (update != null && showSettingsDot) {
+                                val tone = update.tone()
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(6.dp)
+                                        .dropShadow(CircleShape, Shadow(radius = 6.dp, color = tone.copy(alpha = 0.85f)))
+                                        .background(tone, CircleShape),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -255,6 +279,14 @@ fun EntryBrowserScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
+                if (update != null && updateViewModel != null && update.showBanner) {
+                    UpdateBanner(
+                        state = update,
+                        onNotes = { updateNotesOpen = true },
+                        viewModel = updateViewModel,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+                    )
+                }
                 PassTextField(
                     value = state.searchQuery,
                     onValueChange = viewModel::setSearchQuery,
@@ -299,6 +331,15 @@ fun EntryBrowserScreen(
                 }
             }
         }
+    }
+
+    if (update != null && updateViewModel != null) {
+        UpdateSheets(
+            state = update,
+            viewModel = updateViewModel,
+            notesOpen = updateNotesOpen,
+            onCloseNotes = { updateNotesOpen = false },
+        )
     }
 }
 

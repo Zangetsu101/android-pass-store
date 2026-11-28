@@ -29,6 +29,18 @@ class AppPreferences
         val defaultViewTree: Flow<Boolean> = store.data.map { it[KEY_DEFAULT_VIEW_TREE] ?: true }
         val sessionLastTouched: Flow<Long> = store.data.map { it[KEY_SESSION_LAST_TOUCHED] ?: -1L }
 
+        /** The label of the update channel. Null means that the user did not choose one. */
+        val updateChannel: Flow<String?> = store.data.map { it[KEY_UPDATE_CHANNEL] }
+
+        /** The time of the last update check that succeeded, or 0 if no check succeeded. */
+        val lastUpdateCheckEpochMs: Flow<Long> = store.data.map { it[KEY_LAST_UPDATE_CHECK] ?: 0L }
+
+        /** The versionCode of the update banner that the user dismissed, or 0. */
+        val dismissedUpdateVersionCode: Flow<Long> = store.data.map { it[KEY_DISMISSED_UPDATE] ?: 0L }
+
+        /** The release that the last update check found, as JSON. Null when no update is known. */
+        val knownUpdateJson: Flow<String?> = store.data.map { it[KEY_KNOWN_UPDATE] }
+
         suspend fun setRemoteUrl(url: String) = store.edit { it[KEY_REMOTE_URL] = url }
 
         suspend fun clearRemoteUrl() = store.edit { it.remove(KEY_REMOTE_URL) }
@@ -47,6 +59,25 @@ class AppPreferences
 
         suspend fun setSessionLastTouched(timestamp: Long) = store.edit { it[KEY_SESSION_LAST_TOUCHED] = timestamp }
 
+        suspend fun setUpdateChannel(label: String) =
+            store.edit {
+                it[KEY_UPDATE_CHANNEL] = label
+                // The result of the last check belongs to the old channel.
+                it.remove(KEY_KNOWN_UPDATE)
+                it.remove(KEY_LAST_UPDATE_CHECK)
+            }
+
+        /** Records an update check that succeeded. [releaseJson] is null when no update is available. */
+        suspend fun setUpdateCheckResult(
+            epochMs: Long,
+            releaseJson: String?,
+        ) = store.edit {
+            it[KEY_LAST_UPDATE_CHECK] = epochMs
+            if (releaseJson == null) it.remove(KEY_KNOWN_UPDATE) else it[KEY_KNOWN_UPDATE] = releaseJson
+        }
+
+        suspend fun setDismissedUpdateVersionCode(versionCode: Long) = store.edit { it[KEY_DISMISSED_UPDATE] = versionCode }
+
         suspend fun clearAll() = store.edit { it.clear() }
 
         companion object {
@@ -58,5 +89,9 @@ class AppPreferences
             private val KEY_CLIPBOARD_TIMEOUT = intPreferencesKey("clipboard_timeout_seconds")
             private val KEY_DEFAULT_VIEW_TREE = booleanPreferencesKey("default_view_tree")
             private val KEY_SESSION_LAST_TOUCHED = longPreferencesKey("session_last_touched")
+            private val KEY_UPDATE_CHANNEL = stringPreferencesKey("update_channel")
+            private val KEY_LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_epoch_ms")
+            private val KEY_DISMISSED_UPDATE = longPreferencesKey("dismissed_update_version_code")
+            private val KEY_KNOWN_UPDATE = stringPreferencesKey("known_update_release")
         }
     }

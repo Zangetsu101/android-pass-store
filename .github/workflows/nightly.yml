@@ -1,0 +1,158 @@
+name: Nightly
+
+# Builds a signed APK from main each day and publishes it as a GitHub prerelease.
+# The in-app updater offers these builds on the nightly channel.
+#
+# The workflow skips the build when main has no new commits since the last nightly.
+# Run it by hand to start a nightly now:
+#
+#   gh workflow run nightly.yml
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if main has no new commits since the last nightly.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  # The number of nightly prereleases to keep. The workflow deletes older ones.
+  KEEP_NIGHTLIES: 7
+
+jobs:
+  check:
+    name: Check for new commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      apk: ${{ steps.plan.outputs.apk }}
+      artifact: ${{ steps.plan.outputs.artifact }}
+      version-code: ${{ steps.plan.outputs.version-code }}
+      version-name: ${{ steps.plan.outputs.version-name }}
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          # The full history and the tags, to find the commit of the last nightly.
+          fetch-depth: 0
+
+      - name: Plan the nightly
+        id: plan
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          # Tags are nightly-YYMMDDHH, so the order of the names is the order in time.
+          last_tag="$(git tag --list 'nightly-*' --sort=-refname | head -n 1)"
+          build=true
+          if [ -n "$last_tag" ] && [ "$FORCE" != "true" ]; then
+            new_commits="$(git rev-list --count "$last_tag..$sha")"
+            echo "main has $new_commits new commits since $last_tag."
+            if [ "$new_commits" = "0" ]; then
+              build=false
+            fi
+          fi
+          version_code="$(date -u +%y%m%d%H)"
+          version_name="$(.github/scripts/version-name.sh)-nightly.$version_code"
+          apk="pass-android-$version_name.apk"
+          {
+            echo "build=$build"
+            echo "sha=$sha"
+            echo "tag=nightly-$version_code"
+            echo "apk=$apk"
+            echo "artifact=${apk%.apk}"
+            echo "version-code=$version_code"
+            echo "version-name=$version_name"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build APK
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    uses: ./.github/workflows/build-apk.yml
+    with:
+      apk-name: ${{ needs.check.outputs.apk }}
+      version-code: ${{ needs.check.outputs.version-code }}
+      version-name: ${{ needs.check.outputs.version-name }}
+      ref: ${{ needs.check.outputs.sha }}
+    secrets: inherit
+
+  publish:
+    name: Publish prerelease
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+
+      - name: Create prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          APK: ${{ needs.check.outputs.apk }}
+          VERSION_NAME: ${{ needs.check.outputs.version-name }}
+        run: |
+          last_tag="$(git tag --list 'nightly-*' --sort=-refname | head -n 1)"
+          if [ -n "$last_tag" ]; then
+            changes="$(git log --no-merges --format='- %s (%h)' "$last_tag..$SHA")"
+          else
+            changes="$(git log --no-merges --format='- %s (%h)' -n 20 "$SHA")"
+          fi
+          checksum="$(cat "$APK.sha256")"
+          {
+            echo "## What's changed"
+            echo
+            echo "${changes:-- no changes}"
+            echo
+            echo "## Checksum"
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```text'
+            echo "$checksum"
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" "$APK" "$APK.sha256" release-meta.json \
+            --prerelease \
+            --target "$SHA" \
+            --title "$VERSION_NAME" \
+            --notes-file notes.md
+
+      - name: Delete old nightlies
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease and (.tagName | startswith("nightly-"))) | .tagName' \
+            | sort -r \
+            | tail -n +"$((KEEP_NIGHTLIES + 1))" \
+            | xargs -r -n 1 gh release delete --cleanup-tag --yes

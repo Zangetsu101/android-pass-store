@@ -25,6 +25,7 @@ jobs:
     outputs:
       apk: ${{ steps.version.outputs.apk }}
       artifact: ${{ steps.version.outputs.artifact }}
+      version-code: ${{ steps.version.outputs.version-code }}
 
     steps:
       - name: Check out repository
@@ -40,8 +41,12 @@ jobs:
             echo "::error::Tag $tag does not match versionName \"$version_name\" in app/build.gradle.kts."
             exit 1
           fi
-          echo "apk=pass-android-$version.apk" >> "$GITHUB_OUTPUT"
-          echo "artifact=pass-android-$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "apk=pass-android-$version.apk"
+            echo "artifact=pass-android-$version"
+            # The same YYMMDDHH scheme as nightly builds, so this release upgrades them.
+            echo "version-code=$(date -u +%y%m%d%H)"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     name: Build APK
@@ -49,6 +54,7 @@ jobs:
     uses: ./.github/workflows/build-apk.yml
     with:
       apk-name: ${{ needs.check.outputs.apk }}
+      version-code: ${{ needs.check.outputs.version-code }}
     secrets: inherit
 
   release:
@@ -101,7 +107,8 @@ jobs:
           sha256sum $APK
           \`\`\`
           EOF
-          gh release create "$TAG" "$APK" "$APK.sha256" \
+          # The in-app updater reads release-meta.json. Keep it with the APK.
+          gh release create "$TAG" "$APK" "$APK.sha256" release-meta.json \
             --draft \
             --verify-tag \
             --title "$TAG" \
