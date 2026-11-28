@@ -170,6 +170,7 @@ fun PassAndroidNavHost(
                     val vm: EntryBrowserViewModel = hiltViewModel()
                     EntryBrowserScreen(
                         viewModel = vm,
+                        updateViewModel = hiltViewModel(),
                         onNavigateToEntryDetail = { entry ->
                             backStack.add(navVm.detailDestination(entry.path))
                         },
@@ -240,6 +241,7 @@ fun PassAndroidNavHost(
                     val vm: SettingsViewModel = hiltViewModel()
                     SettingsScreen(
                         viewModel = vm,
+                        updateViewModel = hiltViewModel(),
                         onBack = { backStack.removeLastOrNull() },
                         onClearedData = {
                             backStack.clear()

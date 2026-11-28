@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.zangetsu101.pass.update
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import com.zangetsu101.pass.ui.components.PassBottomSheet
+import com.zangetsu101.pass.ui.theme.PassColorsDark
+import com.zangetsu101.pass.ui.theme.PassShapes
+import com.zangetsu101.pass.ui.theme.PassType
+import java.util.Locale
+
+/** Warning for a nightly release, danger for a failed download, accent for a stable release. */
+fun UpdateState.tone(): Color =
+    when {
+        download is DownloadStatus.Failed -> PassColorsDark.Danger
+        available?.prerelease == true -> PassColorsDark.Warning
+        else -> PassColorsDark.Accent
+    }
+
+/** The bordered update banner above the search field of the entry browser. */
+@Composable
+fun UpdateBanner(
+    state: UpdateState,
+    onNotes: () -> Unit,
+    viewModel: UpdateViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val tone = state.tone()
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .background(PassColorsDark.Surface, PassShapes.small)
+                .border(1.dp, if (state.download is DownloadStatus.Failed) tone else tone.copy(alpha = 0.45f), PassShapes.small)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+    ) {
+        UpdateCardContent(state, showDismiss = true, onNotes = onNotes, viewModel = viewModel)
+    }
+}
+
+/**
+ * The content of an update card: the release and its actions, or the progress of the
+ * download. [showDismiss] adds the `✕` that hides the banner for this release.
+ */
+@Composable
+fun UpdateCardContent(
+    state: UpdateState,
+    showDismiss: Boolean,
+    onNotes: () -> Unit,
+    viewModel: UpdateViewModel,
+) {
+    UpdateCardContent(
+        state = state,
+        showDismiss = showDismiss,
+        onNotes = onNotes,
+        onUpdate = viewModel::startUpdate,
+        onDismiss = viewModel::dismissBanner,
+        onCancel = viewModel::cancelDownload,
+        onCloseError = viewModel::clearDownloadError,
+    )
+}
+
+@Composable
+private fun UpdateCardContent(
+    state: UpdateState,
+    showDismiss: Boolean,
+    onNotes: () -> Unit,
+    onUpdate: () -> Unit,
+    onDismiss: () -> Unit,
+    onCancel: () -> Unit,
+    onCloseError: () -> Unit,
+) {
+    val tone = state.tone()
+    val release = state.available
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        when (val download = state.download) {
+            is DownloadStatus.Downloading -> {
+                CardRow(
+                    title = "downloading v${release?.versionName.orEmpty()}… ${download.percent}%",
+                    tone = tone,
+                ) { SmallButton("cancel", PassColorsDark.TextDim, ghost = true, onClick = onCancel) }
+                ProgressBar(download.percent / 100f, tone)
+            }
+
+            DownloadStatus.Verifying -> {
+                CardRow(title = "verifying sha-256…", tone = tone) {}
+                ProgressBar(1f, tone)
+            }
+
+            DownloadStatus.Installing -> {
+                CardRow(title = "waiting for android installer…", tone = tone) {}
+                ProgressBar(1f, tone)
+            }
+
+            is DownloadStatus.Failed -> {
+                CardRow(title = download.message, sub = "tap retry or check the github release", tone = tone) {
+                    SmallButton("retry", tone, onClick = onUpdate)
+                    CloseButton(onCloseError)
+                }
+            }
+
+            DownloadStatus.Idle -> {
+                if (release != null) {
+                    CardRow(
+                        title = "v${release.versionName} available",
+                        sub = "current: v${state.installed.versionName} · ${state.channel.label}",
+                        tone = tone,
+                    ) {
+                        SmallButton("notes", PassColorsDark.TextDim, ghost = true, onClick = onNotes)
+                        SmallButton("update", tone, onClick = onUpdate)
+                        if (showDismiss) CloseButton(onDismiss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardRow(
+    title: String,
+    tone: Color,
+    sub: String? = null,
+    actions: @Composable () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = PassType.Body.copy(color = tone, fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (sub != null) {
+                Text(sub, style = PassType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { actions() }
+    }
+}
+
+@Composable
+private fun SmallButton(
+    label: String,
+    tone: Color,
+    ghost: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Text(
+        label,
+        style = PassType.Caption.copy(color = tone, fontWeight = if (ghost) FontWeight.Normal else FontWeight.SemiBold),
+        modifier =
+            Modifier
+                .background(if (ghost) Color.Transparent else tone.copy(alpha = 0.12f), PassShapes.small)
+                .border(1.dp, if (ghost) PassColorsDark.Border2 else tone, PassShapes.small)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun CloseButton(onClick: () -> Unit) {
+    Text(
+        "✕",
+        style = PassType.Body.copy(color = PassColorsDark.TextDim),
+        modifier =
+            Modifier
+                .clickable(onClickLabel = "dismiss", onClick = onClick)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun ProgressBar(
+    fraction: Float,
+    tone: Color,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(PassColorsDark.Border, PassShapes.extraSmall),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                    .height(4.dp)
+                    .background(tone, PassShapes.extraSmall),
+        )
+    }
+}
+
+/**
+ * The release notes sheet and the sheet that asks for the "install unknown apps"
+ * permission. The screen owns [notesOpen], because only a tap on `notes` opens it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UpdateSheets(
+    state: UpdateState,
+    viewModel: UpdateViewModel,
+    notesOpen: Boolean,
+    onCloseNotes: () -> Unit,
+) {
+    val release = state.available
+    if (notesOpen && release != null) {
+        PassBottomSheet(onDismissRequest = onCloseNotes) {
+            ReleaseNotesContent(
+                release = release,
+                tone = state.tone(),
+                onInstall = {
+                    onCloseNotes()
+                    viewModel.startUpdate()
+                },
+            )
+        }
+    }
+
+    val context = LocalContext.current
+    val permissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            viewModel.onInstallPermissionResult()
+        }
+    if (state.askInstallPermission) {
+        PassBottomSheet(onDismissRequest = viewModel::dismissInstallPermission) {
+            InstallPermissionContent(
+                onCancel = viewModel::dismissInstallPermission,
+                onOpenSettings = {
+                    val forApp =
+                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+                    try {
+                        permissionLauncher.launch(forApp)
+                    } catch (_: ActivityNotFoundException) {
+                        // Some devices have no screen for one app. Open the list of all apps.
+                        permissionLauncher.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReleaseNotesContent(
+    release: AppRelease,
+    tone: Color,
+    onInstall: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "v${release.versionName} · release notes",
+            style = PassType.Body.copy(color = tone, fontWeight = FontWeight.Bold),
+        )
+        Text(
+            release.notes.ifBlank { "no release notes" },
+            style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .background(PassColorsDark.Surface, PassShapes.small)
+                    .border(1.dp, PassColorsDark.Border, PassShapes.small)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+        )
+        val size = formatSize(release.apkSizeBytes)
+        Text(
+            if (size == null) "download & install" else "download & install ($size)",
+            style = PassType.Body.copy(color = tone, fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .background(tone.copy(alpha = 0.12f), PassShapes.small)
+                    .border(1.dp, tone, PassShapes.small)
+                    .clickable(onClick = onInstall)
+                    .padding(vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun InstallPermissionContent(
+    onCancel: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("allow app installs", style = PassType.Body.copy(color = PassColorsDark.Accent, fontWeight = FontWeight.Bold))
+        Text(
+            "android asks once for permission, so that pass.android can give verified apks to the system installer.",
+            style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            SmallButton("cancel", PassColorsDark.TextDim, ghost = true, onClick = onCancel)
+            Spacer(Modifier.padding(start = 6.dp))
+            SmallButton("open settings → allow", PassColorsDark.Accent, onClick = onOpenSettings)
+        }
+    }
+}
+
+internal fun formatSize(bytes: Long): String? = if (bytes <= 0) null else String.format(Locale.ROOT, "%.1f mb", bytes / 1_048_576.0)
+
+// ── Previews ─────────────────────────────────────────────────────────────────────
+
+private val previewRelease =
+    AppRelease(
+        versionCode = 26112800,
+        versionName = "0.4.0",
+        tag = "v0.4.0",
+        prerelease = false,
+        notes = "- card entry autofill improvements\n- sha-256 verified in-app updates",
+        apkUrl = "",
+        apkSizeBytes = 6_400_000,
+        sha256Url = "",
+    )
+
+@Composable
+private fun PreviewCard(state: UpdateState) {
+    Box(Modifier.background(PassColorsDark.Background).padding(16.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(PassColorsDark.Surface, PassShapes.small)
+                .border(1.dp, state.tone().copy(alpha = 0.45f), PassShapes.small)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+        ) {
+            UpdateCardContent(state, showDismiss = true, onNotes = {}, onUpdate = {}, onDismiss = {}, onCancel = {}, onCloseError = {})
+        }
+    }
+}
+
+@Preview(name = "update · stable")
+@Composable
+private fun StableUpdatePreview() {
+    PreviewCard(UpdateState(InstalledVersion(4, "0.3.0"), available = previewRelease))
+}
+
+@Preview(name = "update · nightly")
+@Composable
+private fun NightlyUpdatePreview() {
+    PreviewCard(
+        UpdateState(
+            InstalledVersion(4, "0.3.0"),
+            channel = UpdateChannel.NIGHTLY,
+            available = previewRelease.copy(versionName = "0.3.0-nightly.26112814", prerelease = true),
+        ),
+    )
+}
+
+@Preview(name = "update · downloading")
+@Composable
+private fun DownloadingPreview() {
+    PreviewCard(UpdateState(InstalledVersion(4, "0.3.0"), available = previewRelease, download = DownloadStatus.Downloading(42)))
+}
+
+@Preview(name = "update · checksum mismatch")
+@Composable
+private fun ChecksumMismatchPreview() {
+    PreviewCard(
+        UpdateState(
+            InstalledVersion(4, "0.3.0"),
+            available = previewRelease,
+            download = DownloadStatus.Failed(UpdateManager.CHECKSUM_MISMATCH),
+        ),
+    )
+}

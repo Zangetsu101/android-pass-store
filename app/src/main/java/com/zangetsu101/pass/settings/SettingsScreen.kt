@@ -30,7 +30,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,24 +45,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.zangetsu101.pass.ui.components.PassBottomSheet
 import com.zangetsu101.pass.ui.components.PassScaffold
+import com.zangetsu101.pass.ui.components.SheetTitle
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
+import com.zangetsu101.pass.update.CheckStatus
+import com.zangetsu101.pass.update.DownloadStatus
+import com.zangetsu101.pass.update.UpdateCardContent
+import com.zangetsu101.pass.update.UpdateChannel
+import com.zangetsu101.pass.update.UpdateSheets
+import com.zangetsu101.pass.update.UpdateState
+import com.zangetsu101.pass.update.UpdateViewModel
+import com.zangetsu101.pass.update.tone
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
-private enum class ActiveSheet { DefaultView, ClipboardTimeout, SessionTimeout }
+private enum class ActiveSheet { UpdateChannel, DefaultView, ClipboardTimeout, SessionTimeout }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    updateViewModel: UpdateViewModel,
     onBack: () -> Unit,
     onClearedData: () -> Unit,
 ) {
@@ -75,6 +86,8 @@ fun SettingsScreen(
     val defaultViewTree by viewModel.defaultViewTree.collectAsState()
     val gpgKeyInfo by viewModel.gpgKeyInfo.collectAsState()
     val sessionActive by viewModel.sessionActive.collectAsState()
+    val update by updateViewModel.state.collectAsState()
+    var updateNotesOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -88,7 +101,7 @@ fun SettingsScreen(
 
     PassScaffold(
         topBar = {
-            SettingsTopBar(onBack = onBack)
+            SettingsTopBar(onBack = onBack, nightlyBuild = update.installed.isNightly)
         },
     ) { padding ->
         Column(
@@ -186,6 +199,14 @@ fun SettingsScreen(
                 )
             }
 
+            // UPDATES
+            UpdatesSection(
+                state = update,
+                viewModel = updateViewModel,
+                onPickChannel = { activeSheet = ActiveSheet.UpdateChannel },
+                onNotes = { updateNotesOpen = true },
+            )
+
             val versionName =
                 remember {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
@@ -200,15 +221,26 @@ fun SettingsScreen(
     }
 
     if (activeSheet != null) {
-        ModalBottomSheet(
-            onDismissRequest = { activeSheet = null },
-            sheetState = sheetState,
-            containerColor = PassColorsDark.Raised,
-            contentColor = PassColorsDark.TextPrimary,
-            scrimColor = Color(0x8C000000),
-            dragHandle = { SheetDragHandle() },
-        ) {
+        PassBottomSheet(onDismissRequest = { activeSheet = null }, sheetState = sheetState) {
             when (activeSheet) {
+                ActiveSheet.UpdateChannel -> {
+                    SheetTitle("update channel")
+                    SheetOption(
+                        label = "stable",
+                        sub = "tagged v* releases",
+                        selected = update.channel == UpdateChannel.STABLE,
+                        onClick = { closeSheet { updateViewModel.setChannel(UpdateChannel.STABLE) } },
+                    )
+                    HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
+                    SheetOption(
+                        label = "nightly",
+                        sub = "daily prereleases from main",
+                        selected = update.channel == UpdateChannel.NIGHTLY,
+                        onClick = { closeSheet { updateViewModel.setChannel(UpdateChannel.NIGHTLY) } },
+                    )
+                    Spacer(Modifier.height(20.dp))
+                }
+
                 ActiveSheet.DefaultView -> {
                     SheetTitle("default view")
                     SheetOption(
@@ -259,6 +291,13 @@ fun SettingsScreen(
             }
         }
     }
+
+    UpdateSheets(
+        state = update,
+        viewModel = updateViewModel,
+        notesOpen = updateNotesOpen,
+        onCloseNotes = { updateNotesOpen = false },
+    )
 
     if (showClearConfirm) {
         AlertDialog(
@@ -313,7 +352,10 @@ private fun clipboardTimeoutLabel(seconds: Int): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsTopBar(onBack: () -> Unit) {
+private fun SettingsTopBar(
+    onBack: () -> Unit,
+    nightlyBuild: Boolean,
+) {
     Row(
         modifier =
             Modifier
@@ -331,7 +373,86 @@ private fun SettingsTopBar(onBack: () -> Unit) {
             )
         }
         Spacer(Modifier.width(10.dp))
-        Text("settings", style = PassType.Title)
+        Text("settings", style = PassType.Title, modifier = Modifier.weight(1f))
+        if (nightlyBuild) {
+            Text(
+                "nightly",
+                style = PassType.Caption.copy(color = PassColorsDark.Warning, fontWeight = FontWeight.Bold),
+                modifier =
+                    Modifier
+                        .background(PassColorsDark.Warning.copy(alpha = 0.1f), PassShapes.extraSmall)
+                        .border(1.dp, PassColorsDark.Warning.copy(alpha = 0.45f), PassShapes.extraSmall)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdatesSection(
+    state: UpdateState,
+    viewModel: UpdateViewModel,
+    onPickChannel: () -> Unit,
+    onNotes: () -> Unit,
+) {
+    val showCard = state.available != null || state.download != DownloadStatus.Idle
+    val border =
+        when {
+            showCard -> state.tone().copy(alpha = 0.45f)
+            state.waitingForStable -> PassColorsDark.Warning.copy(alpha = 0.45f)
+            else -> PassColorsDark.Border2
+        }
+    SettingsSection(label = "updates", borderColor = border) {
+        TappableRow(
+            label = "channel",
+            value = state.channel.label,
+            valueColor = if (state.channel == UpdateChannel.NIGHTLY) PassColorsDark.Warning else PassColorsDark.TextDim,
+            onClick = onPickChannel,
+        )
+        HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
+        if (showCard) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .background(state.tone().copy(alpha = 0.05f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                UpdateCardContent(state, showDismiss = false, onNotes = onNotes, viewModel = viewModel)
+            }
+            return@SettingsSection
+        }
+        if (state.waitingForStable) {
+            Text(
+                "running a nightly build. the app returns to stable when the next stable release " +
+                    "with a higher version code ships.",
+                style = PassType.Caption.copy(color = PassColorsDark.Warning),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .background(PassColorsDark.Warning.copy(alpha = 0.07f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+            HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
+        }
+        val check = state.check
+        TappableRow(
+            label = "check for updates",
+            value =
+                when (check) {
+                    CheckStatus.Idle -> ""
+                    CheckStatus.Checking -> "checking…"
+                    CheckStatus.UpToDate -> "up to date"
+                    is CheckStatus.Failed -> "${check.message} · retry"
+                },
+            valueColor =
+                when (check) {
+                    CheckStatus.UpToDate -> PassColorsDark.Accent
+                    is CheckStatus.Failed -> PassColorsDark.Danger
+                    else -> PassColorsDark.TextDim
+                },
+            enabled = check != CheckStatus.Checking,
+            onClick = viewModel::checkNow,
+        )
     }
 }
 
@@ -410,18 +531,20 @@ private fun MetaPlaceholder() {
 private fun TappableRow(
     label: String,
     value: String,
+    valueColor: Color = PassColorsDark.TextDim,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = PassType.Body, modifier = Modifier.weight(1f))
-        Text(value, style = PassType.Caption.copy(color = PassColorsDark.TextDim), modifier = Modifier.padding(end = 6.dp))
+        Text(value, style = PassType.Caption.copy(color = valueColor), modifier = Modifier.padding(end = 6.dp))
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -434,6 +557,7 @@ private fun TappableRow(
 @Composable
 private fun SettingsSection(
     label: String,
+    borderColor: Color = PassColorsDark.Border2,
     content: @Composable () -> Unit,
 ) {
     Column {
@@ -444,7 +568,7 @@ private fun SettingsSection(
                     .fillMaxWidth()
                     .clip(PassShapes.small)
                     .background(PassColorsDark.Surface)
-                    .border(1.dp, PassColorsDark.Border2, PassShapes.small),
+                    .border(1.dp, borderColor, PassShapes.small),
         ) { content() }
     }
 }
@@ -475,35 +599,6 @@ private fun DangerRow(
             modifier = Modifier.size(10.dp),
         )
     }
-}
-
-@Composable
-private fun SheetDragHandle() {
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp, bottom = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .width(32.dp)
-                    .height(3.dp)
-                    .background(PassColorsDark.Border2, PassShapes.extraSmall),
-        )
-    }
-}
-
-@Composable
-private fun SheetTitle(title: String) {
-    Text(
-        title,
-        style = PassType.Label.copy(color = PassColorsDark.TextDim),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
-    HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
 }
 
 @Composable
