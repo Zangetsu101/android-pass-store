@@ -454,7 +454,7 @@ internal fun CopyAfterSaveRow(
                 append("copy after saving ")
                 withStyle(SpanStyle(color = PassColorsDark.TextDim)) { append("-c") }
             },
-            style = PassType.Body.copy(fontSize = 10.sp),
+            style = PassType.Body.copy(fontSize = 11.sp),
             modifier = Modifier.weight(1f),
         )
         PassToggle(on)
