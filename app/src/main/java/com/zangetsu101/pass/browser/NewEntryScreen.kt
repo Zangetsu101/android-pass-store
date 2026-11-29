@@ -169,7 +169,7 @@ internal fun NewEntryScreen(
                 } else {
                     LoginPasswordFields(viewModel, enabled, revealed, onToggleReveal = { revealed = !revealed }, onEdit = { edited = true })
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = PassColorsDark.Border)
                 Spacer(Modifier.height(12.dp))
                 NotesToggle(
@@ -275,7 +275,7 @@ private fun LoginPasswordFields(
         onToggleOpen = { customizeOpen = !customizeOpen },
         onChange = viewModel::updateGenerator,
     )
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(12.dp))
     CopyAfterSaveRow(on = viewModel.draft.copyAfterSave, enabled = enabled, onToggle = viewModel::toggleCopyAfterSave)
 }
 
@@ -312,7 +312,6 @@ private fun NotesToggle(
         style =
             PassType.Caption.copy(
                 color = if (open || lineCount > 0) PassColorsDark.TextPrimary else PassColorsDark.TextDim,
-                fontSize = 10.sp,
             ),
         modifier =
             Modifier
@@ -360,7 +359,7 @@ private fun EntryPathField(
             enabled = enabled,
             singleLine = true,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-            textStyle = PassType.Body.copy(fontSize = 11.sp),
+            textStyle = PassType.Body.copy(fontSize = 12.sp),
             cursorBrush = SolidColor(PassColorsDark.Accent),
             modifier =
                 Modifier
@@ -429,7 +428,7 @@ private fun PathSuggestions(
                         append(suggestion.path.substring(suggestion.match.last + 1))
                         if (suggestion.folder) append("/")
                     },
-                    style = PassType.Body.copy(fontSize = 10.sp),
+                    style = PassType.Body.copy(fontSize = 11.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),

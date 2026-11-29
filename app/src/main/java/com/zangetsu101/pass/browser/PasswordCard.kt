@@ -78,7 +78,7 @@ private val captionSmall = PassType.Caption.copy(fontSize = 9.sp)
 
 // JetBrains Mono joins character pairs such as `<=` into one glyph. A password must show each character.
 private const val NO_LIGATURES = "\"calt\" 0, \"liga\" 0"
-private val subLabel = PassType.Caption.copy(fontSize = 9.sp, letterSpacing = 0.1.em)
+private val subLabel = PassType.Caption.copy(fontSize = 10.sp, letterSpacing = 0.1.em)
 
 @Composable
 internal fun PasswordCard(
@@ -206,7 +206,6 @@ private fun RowScope.CardAction(
             label,
             style =
                 PassType.Caption.copy(
-                    fontSize = 10.sp,
                     color = color,
                     fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal,
                 ),
@@ -240,7 +239,7 @@ internal fun CustomizePanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SlidersIcon()
-            Text("customize", style = PassType.Body.copy(fontSize = 10.sp))
+            Text("customize", style = PassType.Body.copy(fontSize = 11.sp))
             Text(
                 settings.summary,
                 style = captionSmall.copy(color = if (settings.isDefault) PassColorsDark.TextDim else PassColorsDark.Accent),
@@ -345,7 +344,7 @@ private fun SymbolControls(
         singleLine = true,
         textStyle =
             PassType.Body.copy(
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 letterSpacing = 0.12.em,
                 color = PassColorsDark.Warning,
                 fontFeatureSettings = NO_LIGATURES,
@@ -368,7 +367,7 @@ private fun SymbolControls(
                 active = settings.symbols == symbols,
                 enabled = enabled,
                 onClick = { onChange(settings.withSymbols(symbols)) },
-                fontSize = 9.sp,
+                fontSize = 10.sp,
                 horizontalPadding = 8.dp,
             )
         }
