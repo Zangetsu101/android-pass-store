@@ -143,7 +143,7 @@ internal fun EntryEditorScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
                 Spacer(Modifier.height(12.dp))
                 NotesEditor(
