@@ -31,9 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -78,15 +76,15 @@ internal fun NewEntryScreen(
     val folders by viewModel.folders.collectAsState()
     val options = remember(entries, folders) { EntryPathOptions(entries.map { it.path.removeSuffix(".gpg") }, folders) }
     val path = remember(input) { EntryPath(input) }
-    val check =
-        key(path.value, entries, viewModel.error) {
-            val result by produceState<InsertPathCheck?>(null) {
-                if (path.error == null) value = viewModel.checkPath(path)
-            }
-            result
-        }
+    // The last check stays in place while the check of a new path runs, so the save button does not flicker as the user types.
+    var checked by remember { mutableStateOf<CheckedPath?>(null) }
+    LaunchedEffect(path.value, entries, viewModel.error) {
+        checked = if (path.error == null) CheckedPath(path.value, viewModel.checkPath(path)) else null
+    }
+    val check = checked?.result
+    val currentCheck = checked?.takeIf { it.path == path.value }?.result
     val exists =
-        when (check) {
+        when (currentCheck) {
             is InsertPathCheck.Existing -> true
             InsertPathCheck.Available -> false
             else -> entries.any { it.path == path.filePath }
@@ -200,8 +198,10 @@ internal fun NewEntryScreen(
                 saving = viewModel.saving,
                 error = viewModel.error ?: draft.notesError,
                 showGlow = true,
-                onSave = {
-                    val digest = (check as? InsertPathCheck.Existing)?.digest
+                onSave = save@{
+                    // A check of an earlier path must not decide the save.
+                    val result = currentCheck ?: return@save
+                    val digest = (result as? InsertPathCheck.Existing)?.digest
                     if (digest != null) {
                         replacement = EntryReplacement(path, digest)
                     } else {
@@ -278,6 +278,11 @@ private fun LoginPasswordFields(
     Spacer(Modifier.height(8.dp))
     CopyAfterSaveRow(on = viewModel.draft.copyAfterSave, enabled = enabled, onToggle = viewModel::toggleCopyAfterSave)
 }
+
+private class CheckedPath(
+    val path: String,
+    val result: InsertPathCheck,
+)
 
 private class EntryReplacement(
     val path: EntryPath,
