@@ -71,7 +71,6 @@ class AutofillCreateActivity : AutofillBaseActivity() {
                         creationCallback = { factory -> factory.create(initialPath, origin) },
                     )
                 NewEntryScreen(
-                    initialPath = initialPath,
                     viewModel = viewModel,
                     onBack = ::cancelAndFinish,
                     onSaved = { fillEntry(EntryPath(it).filePath) },
