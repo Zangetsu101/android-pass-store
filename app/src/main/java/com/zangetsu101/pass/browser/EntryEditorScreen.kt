@@ -2,6 +2,7 @@
 package com.zangetsu101.pass.browser
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -390,6 +392,9 @@ internal fun SaveFooter(
     onSave: () -> Unit,
     showGlow: Boolean = false,
 ) {
+    // 0 shows the disabled colors and 1 shows the enabled colors. The colors fade between the two states.
+    val on by animateFloatAsState(if (enabled) 1f else 0f, label = "save button")
+    val tint = { off: Color, enabledColor: Color -> lerp(off, enabledColor, on) }
     HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
     Column(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 12.dp)) {
         error?.let {
@@ -401,15 +406,17 @@ internal fun SaveFooter(
                 Modifier
                     .fillMaxWidth()
                     .then(
-                        if (enabled &&
-                            showGlow
-                        ) {
-                            Modifier.dropShadow(PassShapes.small, Shadow(radius = 12.dp, color = PassColorsDark.AccentDim))
+                        if (showGlow && on > 0f) {
+                            val glow = PassColorsDark.AccentDim
+                            Modifier.dropShadow(PassShapes.small, Shadow(radius = 12.dp, color = glow.copy(alpha = glow.alpha * on)))
                         } else {
                             Modifier
                         },
-                    ).background(if (enabled) PassColorsDark.AccentDim else PassColorsDark.Border, PassShapes.small)
-                    .border(1.dp, if (enabled) PassColorsDark.Accent else PassColorsDark.Border, PassShapes.small)
+                    )
+                    // AccentDim is see-through, so a lerp to it from the solid Border goes brighter than both. Fade one over the other.
+                    .background(PassColorsDark.Border.copy(alpha = 1f - on), PassShapes.small)
+                    .background(PassColorsDark.AccentDim.copy(alpha = PassColorsDark.AccentDim.alpha * on), PassShapes.small)
+                    .border(1.dp, tint(PassColorsDark.Border, PassColorsDark.Accent), PassShapes.small)
                     .clip(PassShapes.small)
                     .clickable(enabled = enabled, role = Role.Button, onClick = onSave)
                     // Maestro taps the button by this description. The styled text below has no stable string.
@@ -418,10 +425,10 @@ internal fun SaveFooter(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    if (saving) savingText() else commandText(command, enabled),
+                    if (saving) savingText() else commandText(command, tint),
                     style = PassType.Caption.copy(fontWeight = FontWeight.SemiBold),
                 )
-                val detail = PassType.Caption.copy(color = if (enabled) PassColorsDark.TextDim else PassColorsDark.TextFaint)
+                val detail = PassType.Caption.copy(color = tint(PassColorsDark.TextFaint, PassColorsDark.TextDim))
                 lineSummary?.let { Text(it, style = detail) }
                 command.charset?.let { Text("charset  $it", style = detail) }
             }
@@ -431,7 +438,7 @@ internal fun SaveFooter(
                 style =
                     PassType.Caption.copy(
                         fontWeight = FontWeight.SemiBold,
-                        color = if (enabled) PassColorsDark.Accent else PassColorsDark.TextFaint,
+                        color = tint(PassColorsDark.TextFaint, PassColorsDark.Accent),
                     ),
             )
         }
@@ -465,11 +472,11 @@ private fun savingText(): AnnotatedString = AnnotatedString("saving…", SpanSty
 /** The `pass` command that matches the save, with the flags in the warning color. */
 private fun commandText(
     command: PassCommand,
-    enabled: Boolean,
+    tint: (off: Color, on: Color) -> Color,
 ): AnnotatedString {
-    val prompt = if (enabled) PassColorsDark.TextDim else PassColorsDark.TextFaint
-    val text = if (enabled) PassColorsDark.Accent else PassColorsDark.TextFaint
-    val flag = if (enabled) PassColorsDark.Warning else PassColorsDark.TextFaint
+    val prompt = tint(PassColorsDark.TextFaint, PassColorsDark.TextDim)
+    val text = tint(PassColorsDark.TextFaint, PassColorsDark.Accent)
+    val flag = tint(PassColorsDark.TextFaint, PassColorsDark.Warning)
     return buildAnnotatedString {
         withStyle(SpanStyle(color = prompt)) { append("> ") }
         command.parts.forEachIndexed { index, part ->
