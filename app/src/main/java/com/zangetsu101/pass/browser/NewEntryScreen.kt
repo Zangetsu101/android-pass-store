@@ -61,28 +61,23 @@ import com.zangetsu101.pass.ui.theme.PassType
 
 @Composable
 internal fun NewEntryScreen(
-    initialPath: String,
     viewModel: NewEntryViewModel,
     onBack: () -> Unit,
     onOpenEntry: ((String) -> Unit)? = null,
     onSaved: (String) -> Unit,
 ) {
-    var input by rememberSaveable { mutableStateOf(initialPath) }
     var edited by rememberSaveable { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(true) }
     var discardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var replacement by remember { mutableStateOf<EntryReplacement?>(null) }
     val entries by viewModel.entries.collectAsState()
     val folders by viewModel.folders.collectAsState()
     val options = remember(entries, folders) { EntryPathOptions(entries.map { it.path.removeSuffix(".gpg") }, folders) }
-    val path = remember(input) { EntryPath(input) }
-    // The last check stays in place while the check of a new path runs, so the save button does not flicker as the user types.
-    var checked by remember { mutableStateOf<CheckedPath?>(null) }
-    LaunchedEffect(path.value, entries, viewModel.error) {
-        checked = if (path.error == null) CheckedPath(path.value, viewModel.checkPath(path)) else null
-    }
-    val check = checked?.result
-    val currentCheck = checked?.takeIf { it.path == path.value }?.result
+    val pathInput by viewModel.pathInput.collectAsState()
+    val path = remember(pathInput) { EntryPath(pathInput) }
+    val pathCheck by viewModel.pathCheck.collectAsState()
+    // The save button follows the last result, also while it is pending, so it does not flicker as the user types.
+    val check = pathCheck.result
+    val currentCheck = pathCheck.resultFor(path)
     val exists =
         when (currentCheck) {
             is InsertPathCheck.Existing -> true
@@ -105,12 +100,7 @@ internal fun NewEntryScreen(
         }
     val card = draft.type == EntryType.Card
 
-    val changed = draft.changed(input)
-
-    fun changeInput(value: String) {
-        input = value
-        viewModel.updatePath(EntryPath(value))
-    }
+    val changed = draft.changed(pathInput)
 
     fun leave(
         confirmDiscard: Boolean,
@@ -134,24 +124,24 @@ internal fun NewEntryScreen(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 EntryPathField(
-                    input = input,
+                    input = pathInput,
                     hint = options.hint(path),
                     error = error,
                     exists = exists,
                     enabled = enabled,
                     suggestions = suggestions,
                     cardWarning = draft.cardFolderWarning(path),
-                    onAddCardFolder = { changeInput("cards/${path.value}") },
+                    onAddCardFolder = { viewModel.updatePath("cards/${path.value}") },
                     onPick = { suggestion ->
                         if (suggestion.folder) {
-                            changeInput("${suggestion.path}/")
+                            viewModel.updatePath("${suggestion.path}/")
                         } else {
                             onOpenEntry?.let { open -> leave(edited || changed) { open("${suggestion.path}.gpg") } }
                         }
                     },
                     onChange = {
                         edited = true
-                        changeInput(it)
+                        viewModel.updatePath(it)
                     },
                 )
                 Spacer(Modifier.height(20.dp))
@@ -198,16 +188,7 @@ internal fun NewEntryScreen(
                 saving = viewModel.saving,
                 error = viewModel.error ?: draft.notesError,
                 showGlow = true,
-                onSave = save@{
-                    // A check of an earlier path must not decide the save.
-                    val result = currentCheck ?: return@save
-                    val digest = (result as? InsertPathCheck.Existing)?.digest
-                    if (digest != null) {
-                        replacement = EntryReplacement(path, digest)
-                    } else {
-                        viewModel.save(path, expectedDigest = null)
-                    }
-                },
+                onSave = viewModel::save,
             )
         }
     }
@@ -222,21 +203,18 @@ internal fun NewEntryScreen(
             onKeepEditing = { discardAction = null },
         )
     }
-    replacement?.let { request ->
+    viewModel.replacement?.let { request ->
         AlertDialog(
-            onDismissRequest = { replacement = null },
+            onDismissRequest = viewModel::cancelReplace,
             title = { Text("replace ${request.path.value}?") },
             text = { Text("its notes and otp lines will be lost") },
             confirmButton = {
                 TextButton(
                     enabled = canSave,
-                    onClick = {
-                        replacement = null
-                        viewModel.save(request.path, request.digest)
-                    },
+                    onClick = viewModel::replace,
                 ) { Text("replace") }
             },
-            dismissButton = { TextButton(onClick = { replacement = null }) { Text("cancel") } },
+            dismissButton = { TextButton(onClick = viewModel::cancelReplace) { Text("cancel") } },
         )
     }
 }
@@ -278,16 +256,6 @@ private fun LoginPasswordFields(
     Spacer(Modifier.height(12.dp))
     CopyAfterSaveRow(on = viewModel.draft.copyAfterSave, enabled = enabled, onToggle = viewModel::toggleCopyAfterSave)
 }
-
-private class CheckedPath(
-    val path: String,
-    val result: InsertPathCheck,
-)
-
-private class EntryReplacement(
-    val path: EntryPath,
-    val digest: ByteArray,
-)
 
 @Composable
 private fun NotesToggle(

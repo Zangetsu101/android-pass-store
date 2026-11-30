@@ -189,7 +189,6 @@ fun PassAndroidNavHost(
                         )
                     val navVm: NavViewModel = hiltViewModel()
                     NewEntryScreen(
-                        initialPath = it.initialPath,
                         viewModel = vm,
                         onBack = { backStack.removeLastOrNull() },
                         onOpenEntry = { path ->
