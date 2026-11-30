@@ -99,7 +99,22 @@ data class EntryDetailUiState(
     val clipboardTimeoutSeconds: Int = 45,
     val mode: EntryDetailMode = EntryDetailMode.ViewEntry,
     val showingSavedEntry: Boolean = false,
+    val deletion: EntryDeletion = EntryDeletion.Idle,
 )
+
+sealed interface EntryDeletion {
+    data object Idle : EntryDeletion
+
+    data object Confirming : EntryDeletion
+
+    data object Deleting : EntryDeletion
+
+    data object Deleted : EntryDeletion
+
+    data class Failed(
+        val message: String,
+    ) : EntryDeletion
+}
 
 sealed interface EntryDetailMode {
     data object ViewEntry : EntryDetailMode
@@ -197,7 +212,13 @@ class EntryDetailViewModel
             autoLockJob?.cancel()
             lockDeadline = null
             rawEntry = null
-            _state.update { it.copy(unlockState = UnlockState.Idle, showingSavedEntry = false) }
+            _state.update {
+                it.copy(
+                    unlockState = UnlockState.Idle,
+                    showingSavedEntry = false,
+                    deletion = if (it.deletion == EntryDeletion.Confirming) EntryDeletion.Idle else it.deletion,
+                )
+            }
         }
 
         // Read-only guard for collected snapshots; never refresh or extend the deadline here.
@@ -263,21 +284,59 @@ class EntryDetailViewModel
         }
 
         fun startEditing() {
-            refreshLock()
-            val current = _state.value
-            if (current.mode != EntryDetailMode.ViewEntry || sessionOperations.sessionState.value !is SessionState.Active) return
-            if (current.unlockState !is UnlockState.Decrypted) return
-            val original = rawEntry ?: return
+            val original = unlockedEntryForWrite() ?: return
             val editable = EditableEntry(original.plaintext)
             val source = EntryEditSource(editable, original.ciphertextDigest)
             val secret =
-                if (current.entry.type == EntryType.Card) {
+                if (entry.type == EntryType.Card) {
                     SecretDraft.CardNumber(cardNumberDigits(editable.secret))
                 } else {
                     SecretDraft.Password(PasswordDraft(editable.secret))
                 }
             val editor = EntryEditorState(entry.path.removeSuffix(".gpg"), source, secret, editable.notes)
             _state.update { it.copy(mode = EntryDetailMode.EditEntry(editor)) }
+        }
+
+        fun requestDelete() {
+            if (unlockedEntryForWrite() == null) return
+            _state.update { it.copy(deletion = EntryDeletion.Confirming) }
+        }
+
+        fun cancelDelete() {
+            _state.update {
+                if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
+            }
+        }
+
+        fun confirmDelete() {
+            if (_state.value.deletion != EntryDeletion.Confirming) return
+            val digest = unlockedEntryForWrite()?.ciphertextDigest ?: return
+            _state.update { it.copy(deletion = EntryDeletion.Deleting) }
+            viewModelScope.launch {
+                try {
+                    entryWriter.delete(entry, digest)
+                    lock()
+                    _state.update { it.copy(deletion = EntryDeletion.Deleted) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val message =
+                        when (error) {
+                            is EntrySaveError, is SyncError.EditRejected -> error.message ?: "couldn't delete entry"
+                            else -> "couldn't delete entry"
+                        }
+                    _state.update { it.copy(deletion = EntryDeletion.Failed(message)) }
+                }
+            }
+        }
+
+        private fun unlockedEntryForWrite(): RawEntry? {
+            refreshLock()
+            val current = _state.value
+            if (current.mode != EntryDetailMode.ViewEntry || sessionOperations.sessionState.value !is SessionState.Active) return null
+            if (current.unlockState !is UnlockState.Decrypted) return null
+            if (current.deletion == EntryDeletion.Deleting || current.deletion == EntryDeletion.Deleted) return null
+            return rawEntry
         }
 
         fun updateEditorPassword(password: String) = updateEditorPasswordDraft { it.type(password) }

@@ -96,6 +96,24 @@ class EntryWriter
                 refreshIndex()
             }.await()
 
+        internal suspend fun delete(
+            entry: PassEntry,
+            expectedDigest: ByteArray,
+        ) {
+            scope
+                .async {
+                    val path = entry.path.removeSuffix(".gpg")
+                    gitSync.commitDelete(entry.path, "Remove $path from store.") { original ->
+                        if (!expectedDigest.contentEquals(original.ciphertextDigest())) {
+                            throw EntrySaveError("entry changed on disk · reopen it to delete")
+                        }
+                        EntryEncryption(keyStore.publicKeySource()).author()
+                    }
+                    pushInBackground(reportFailure = false)
+                    refreshIndex()
+                }.await()
+        }
+
         private fun pushInBackground(reportFailure: Boolean) {
             scope.launch {
                 try {
@@ -114,7 +132,7 @@ class EntryWriter
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.w("EntryWriter", "Could not refresh the entry index after saving", error)
+                Log.w("EntryWriter", "Could not refresh the entry index", error)
             }
         }
     }

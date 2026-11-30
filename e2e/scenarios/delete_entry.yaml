@@ -1,0 +1,34 @@
+appId: com.zangetsu101.pass
+---
+- runFlow:
+    file: ../shared/setup_store.yaml
+    env:
+      KEY_FILE: test-key-auth.asc
+      USE_GPG_AUTH: "true"
+- tapOn: "alex\\.dev"
+- tapOn:
+    text: "Allow"
+    optional: true
+- extendedWaitUntil:
+    visible: "start session"
+    timeout: 5000
+- tapOn: "enter passphrase"
+- inputText: "testpass"
+- pressKey: Enter
+- scrollUntilVisible:
+    element: "delete"
+    direction: DOWN
+    timeout: 60000
+- takeScreenshot: "30-entry-detail"
+- tapOn: "delete"
+- assertVisible: "delete dev/github\\.com/alex\\.dev\\?"
+- takeScreenshot: "30-delete-confirmation"
+- tapOn: "cancel"
+- assertVisible: "edit"
+- tapOn: "delete"
+- tapOn: "delete"
+- extendedWaitUntil:
+    visible: "↑1 unpushed"
+    timeout: 30000
+- assertNotVisible: "alex\\.dev"
+- takeScreenshot: "30-home-after-delete"

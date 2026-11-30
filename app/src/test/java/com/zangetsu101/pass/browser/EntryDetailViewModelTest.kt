@@ -140,6 +140,30 @@ class EntryDetailViewModelTest {
         }
 
     @Test
+    fun `confirmation cannot delete after the session ends`() =
+        runTest {
+            val session = MutableStateFlow<SessionState>(SessionState.Active)
+            every { mockSessionOperations.sessionState } returns session
+            val original = DecryptedEntry(fakeCredentials, RawEntry("old password", byteArrayOf(1)))
+            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns original
+            val vm = createViewModel()
+
+            vm.requestDelete()
+            assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
+            vm.authenticate(mockActivity)
+            runCurrent()
+            vm.requestDelete()
+            assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
+
+            session.value = SessionState.Inactive(EndReason.TIMEOUT)
+            vm.confirmDelete()
+            runCurrent()
+
+            assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
+            coVerify(exactly = 0) { mockWriter.delete(any(), any()) }
+        }
+
+    @Test
     fun `an open draft can be saved after the session expires`() =
         runTest {
             val session = MutableStateFlow<SessionState>(SessionState.Active)
