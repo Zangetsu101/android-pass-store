@@ -4,15 +4,21 @@ package com.zangetsu101.pass.gitsync
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
+import com.zangetsu101.pass.decryption.ciphertextDigest
+import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
+import com.zangetsu101.pass.keymanagement.gpg.PublicKeySource
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
+import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassStoreImpl
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.events.RefsChangedListener
 import org.eclipse.jgit.lib.PersonIdent
@@ -27,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.pgpainless.PGPainless
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.nio.file.Files
@@ -100,6 +107,95 @@ class GitSyncImplTest {
             SystemReader.setInstance(originalSystemReader)
         }
     }
+
+    @Test
+    fun `deleting entries refreshes the index and pushes only the removals`() =
+        runTest {
+            val privatePath = "web/github.com/alice.gpg"
+            val sharedPath = "shared/bob.gpg"
+            val recipients = "alice@example.com\nbob@example.com\n"
+            publishRemoteEdit(sharedPath)
+            publishRemoteEdit("shared/.gpg-id", recipients)
+            gitSync.clone(bareRepo.toURI().toString(), repoDir.toPath())
+            File(repoDir, "unrelated.gpg").writeText("unrelated")
+            Git.open(repoDir).use { it.add().addFilepattern("unrelated.gpg").call() }
+
+            val ring =
+                PGPainless
+                    .getInstance()
+                    .generateKey()
+                    .modernKeyRing("Alice Example <alice@example.com>")
+                    .pgpSecretKeyRing
+            val keyStore = mockk<GpgKeyStore>()
+            every { keyStore.publicKeySource() } returns
+                PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
+            val store = PassStoreImpl(context)
+            store.buildIndex()
+            coroutineScope {
+                val writer = EntryWriter(gitSync, store, keyStore, this)
+                for (path in listOf(privatePath, sharedPath)) {
+                    val entry = store.index.value.single { it.path == path }
+                    writer.delete(entry, entry.encryptedFile.readBytes().ciphertextDigest())
+                    assertFalse(entry.encryptedFile.exists())
+                    assertFalse(store.index.value.any { it.path == path })
+                }
+            }
+
+            assertFalse(File(repoDir, "web/github.com").exists())
+            assertFalse("web/github.com" in store.folders.value)
+            assertEquals(recipients, File(repoDir, "shared/.gpg-id").readText())
+            assertTrue("shared" in store.folders.value)
+            Git.open(repoDir).use { assertTrue("unrelated.gpg" in it.status().call().added) }
+
+            Git.open(bareRepo).use { git ->
+                val commits =
+                    git
+                        .log()
+                        .setMaxCount(2)
+                        .call()
+                        .toList()
+                assertEquals(
+                    listOf("Remove shared/bob from store.", "Remove web/github.com/alice from store."),
+                    commits.map { it.fullMessage },
+                )
+                for (commit in commits) {
+                    assertEquals("Alice Example", commit.authorIdent.name)
+                    assertEquals("alice@example.com", commit.authorIdent.emailAddress)
+                    assertEquals(commit.authorIdent, commit.committerIdent)
+                    assertEquals(null, commit.rawGpgSignature)
+                }
+                assertEquals(null, git.repository.resolve("HEAD:$privatePath"))
+                assertEquals(null, git.repository.resolve("HEAD:$sharedPath"))
+                assertEquals(null, git.repository.resolve("HEAD:unrelated.gpg"))
+                assertNotNull(git.repository.resolve("HEAD:shared/.gpg-id"))
+            }
+        }
+
+    @Test
+    fun `a failed delete restores the entry and its index record`() =
+        runTest {
+            gitSync.clone(bareRepo.toURI().toString(), repoDir.toPath())
+            val path = "web/github.com/alice.gpg"
+            Git.open(repoDir).use { git ->
+                val originalHead = git.repository.resolve("HEAD")
+                val refLock = File(git.repository.directory, "${git.repository.fullBranch}.lock")
+                assertTrue(refLock.createNewFile())
+                try {
+                    val result =
+                        runCatching {
+                            gitSync.commitDelete(path, "Remove web/github.com/alice from store.") {
+                                PersonIdent("Alice", "alice@example.com")
+                            }
+                        }
+                    assertTrue(result.isFailure)
+                } finally {
+                    refLock.delete()
+                }
+                assertEquals(originalHead, git.repository.resolve("HEAD"))
+                assertEquals("dummy encrypted content", File(repoDir, path).readText())
+                assertTrue(git.status().call().isClean)
+            }
+        }
 
     @Test
     fun `commit and push update only the edited entry with the imported identity`() =
@@ -532,13 +628,16 @@ class GitSyncImplTest {
             assertEquals(SyncStatus(), gitSync.syncStatus())
         }
 
-    private fun publishRemoteEdit(path: String) {
+    private fun publishRemoteEdit(
+        path: String,
+        content: String = "remote edit",
+    ) {
         val work = Files.createTempDirectory("remote_edit").toFile()
         try {
             Git.cloneRepository().setURI(bareRepo.toURI().toString()).setDirectory(work).call().use { git ->
                 val entry = File(work, path)
                 entry.parentFile?.mkdirs()
-                entry.writeText("remote edit")
+                entry.writeText(content)
                 git.add().addFilepattern(path).call()
                 git
                     .commit()

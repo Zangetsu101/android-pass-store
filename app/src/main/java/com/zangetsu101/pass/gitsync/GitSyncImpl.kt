@@ -35,6 +35,7 @@ import org.eclipse.jgit.dircache.DirCacheEntry
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.ObjectInserter
+import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.lib.Repository
 import org.eclipse.jgit.lib.RepositoryState
@@ -418,20 +419,47 @@ class GitSyncImpl
             prepare: (root: File, originalCiphertext: ByteArray) -> EncryptedEdit,
         ): FileCommitInfo =
             commitEntry(path, insert = false, message) { root, original ->
-                prepare(root, checkNotNull(original))
+                EntryChange.Write(prepare(root, checkNotNull(original)))
             }
 
         override suspend fun commitInsert(
             path: String,
             message: String,
             prepare: (root: File, originalCiphertext: ByteArray?) -> EncryptedEdit,
-        ): FileCommitInfo = commitEntry(path, insert = true, message, prepare)
+        ): FileCommitInfo =
+            commitEntry(path, insert = true, message) { root, original ->
+                EntryChange.Write(prepare(root, original))
+            }
+
+        override suspend fun commitDelete(
+            path: String,
+            message: String,
+            prepare: (originalCiphertext: ByteArray) -> PersonIdent,
+        ): FileCommitInfo =
+            commitEntry(path, insert = false, message) { _, original ->
+                EntryChange.Delete(prepare(checkNotNull(original)))
+            }
+
+        private sealed interface EntryChange {
+            val author: PersonIdent
+
+            class Write(
+                override val author: PersonIdent,
+                val ciphertext: ByteArray,
+            ) : EntryChange {
+                constructor(edit: EncryptedEdit) : this(edit.author, edit.ciphertext)
+            }
+
+            class Delete(
+                override val author: PersonIdent,
+            ) : EntryChange
+        }
 
         private suspend fun commitEntry(
             path: String,
             insert: Boolean,
             message: String,
-            prepare: (root: File, originalCiphertext: ByteArray?) -> EncryptedEdit,
+            prepare: (root: File, originalCiphertext: ByteArray?) -> EntryChange,
         ): FileCommitInfo =
             withRepositoryLock {
                 val root = context.repositoryDirectory().canonicalFile
@@ -454,27 +482,45 @@ class GitSyncImpl
                     if (insert) git.repository.committedCaseConflictMessage(path)?.let { throw SyncError.EditRejected(it) }
                     val before = git.repository.resolve(Constants.HEAD)
                     val original = indexEntry?.let { file.readBytes() }
-                    val edit = prepare(root, original)
+                    val change = prepare(root, original)
                     val missingFolders = generateSequence(file.parentFile) { it.parentFile }.takeWhile { !it.exists() }.toList()
                     withContext(NonCancellable) {
                         val commit =
                             try {
-                                Files.createDirectories(file.parentFile!!.toPath())
-                                replaceFile(file, edit.ciphertext)
-                                // JGit setOnly needs a new file in the index. It excludes other staged files.
-                                if (indexEntry == null) git.add().addFilepattern(path).call()
+                                when (change) {
+                                    is EntryChange.Delete -> {
+                                        git.rm().addFilepattern(path).call()
+                                        check(!file.exists()) { "could not remove entry file" }
+                                    }
+
+                                    is EntryChange.Write -> {
+                                        Files.createDirectories(file.parentFile!!.toPath())
+                                        replaceFile(file, change.ciphertext)
+                                        // JGit setOnly needs a new file in the index. It excludes other staged files.
+                                        if (indexEntry == null) git.add().addFilepattern(path).call()
+                                    }
+                                }
                                 git
                                     .commit()
                                     .setOnly(path)
-                                    .setAuthor(edit.author)
-                                    .setCommitter(edit.author)
+                                    .setAuthor(change.author)
+                                    .setCommitter(change.author)
                                     .setSign(false)
                                     .setMessage(message)
                                     .call()
                             } catch (failure: Exception) {
                                 val after = git.repository.resolve(Constants.HEAD)
-                                val editedBlob = ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, edit.ciphertext) }
-                                if (after != before && git.repository.resolve("HEAD:$path") == editedBlob) {
+                                val expectedBlob =
+                                    when (change) {
+                                        is EntryChange.Delete -> {
+                                            null
+                                        }
+
+                                        is EntryChange.Write -> {
+                                            ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, change.ciphertext) }
+                                        }
+                                    }
+                                if (after != null && after != before && git.repository.resolve("HEAD:$path") == expectedBlob) {
                                     // A post-commit error can occur after HEAD has already advanced.
                                     git.repository.parseCommit(after)
                                 } else {
@@ -484,6 +530,7 @@ class GitSyncImpl
                                             removeIndexEntry(git.repository, path)
                                             missingFolders.forEach { Files.deleteIfExists(it.toPath()) }
                                         } else {
+                                            if (change is EntryChange.Delete) Files.createDirectories(file.parentFile!!.toPath())
                                             replaceFile(file, original)
                                             restoreIndexEntry(git.repository, checkNotNull(indexEntry))
                                         }
@@ -593,12 +640,12 @@ class GitSyncImpl
             val index = repository.lockDirCache()
             try {
                 val position = index.findEntry(original.pathString)
-                check(position >= 0)
+                val insertionPoint = if (position >= 0) position else -position - 1
                 val builder = index.builder()
-                builder.keep(0, position)
+                if (insertionPoint > 0) builder.keep(0, insertionPoint)
                 builder.add(original)
-                val remaining = index.entryCount - position - 1
-                if (remaining > 0) builder.keep(position + 1, remaining)
+                val next = if (position >= 0) position + 1 else insertionPoint
+                if (next < index.entryCount) builder.keep(next, index.entryCount - next)
                 check(builder.commit()) { "could not restore index entry" }
             } finally {
                 index.unlock()

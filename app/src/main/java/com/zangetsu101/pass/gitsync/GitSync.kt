@@ -37,6 +37,12 @@ interface GitSync {
         prepare: (root: File, originalCiphertext: ByteArray?) -> EncryptedEdit,
     ): FileCommitInfo
 
+    suspend fun commitDelete(
+        path: String,
+        message: String,
+        prepare: (originalCiphertext: ByteArray) -> PersonIdent,
+    ): FileCommitInfo
+
     suspend fun push()
 
     suspend fun syncStatus(): SyncStatus

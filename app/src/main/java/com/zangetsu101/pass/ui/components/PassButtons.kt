@@ -46,19 +46,22 @@ fun PassSecondaryButton(
     label: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    danger: Boolean = false,
 ) {
+    val contentColor = if (danger) PassColorsDark.Danger else PassColorsDark.TextDim
+    val borderColor = if (danger) PassColorsDark.Danger else PassColorsDark.Border2
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         shape = MaterialTheme.shapes.extraSmall,
         colors =
             ButtonDefaults.outlinedButtonColors(
-                contentColor = PassColorsDark.TextDim,
+                contentColor = contentColor,
                 disabledContentColor = PassColorsDark.TextFaint,
             ),
-        border = BorderStroke(1.dp, if (enabled) PassColorsDark.Border2 else PassColorsDark.Border),
+        border = BorderStroke(1.dp, if (enabled) borderColor else PassColorsDark.Border),
         modifier = modifier.fillMaxWidth().height(40.dp),
     ) {
-        Text(label, style = PassType.Body.copy(color = if (enabled) PassColorsDark.TextDim else PassColorsDark.TextFaint))
+        Text(label, style = PassType.Body.copy(color = if (enabled) contentColor else PassColorsDark.TextFaint))
     }
 }

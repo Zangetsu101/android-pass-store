@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -91,9 +93,12 @@ fun EntryDetailScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumed by remember(viewModel, lifecycleOwner) { mutableStateOf(false) }
+    val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
-        viewModel.lock()
-        onBack()
+        if (!deleting) {
+            viewModel.lock()
+            onBack()
+        }
     }
 
     DisposableEffect(viewModel, lifecycleOwner, activity) {
@@ -113,8 +118,14 @@ fun EntryDetailScreen(
         }
     }
 
+    if (state.deletion == EntryDeletion.Deleted) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+
     val mode = state.mode
-    LaunchedEffect(viewModel, activity, sessionActive, mode is EntryDetailMode.ViewEntry, state.showingSavedEntry) {
+    LaunchedEffect(viewModel, activity, sessionActive, mode is EntryDetailMode.ViewEntry, state.showingSavedEntry, deleting) {
+        if (deleting) return@LaunchedEffect
         if (sessionActive) {
             viewModel.onScreenEntered(activity)
         } else if (mode is EntryDetailMode.ViewEntry && !state.showingSavedEntry) {
@@ -135,6 +146,21 @@ fun EntryDetailScreen(
         } else {
             state.unlockState
         }
+
+    val canChangeEntry = sessionActive && unlockState is UnlockState.Decrypted && unlockState.canEdit
+    if (canChangeEntry && state.deletion == EntryDeletion.Confirming) {
+        AlertDialog(
+            onDismissRequest = viewModel::cancelDelete,
+            title = { Text("delete ${state.entry.path.removeSuffix(".gpg")}?") },
+            text = { Text("removed from the store and pushed · git history keeps it") },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmDelete) {
+                    Text("delete", color = PassColorsDark.Danger)
+                }
+            },
+            dismissButton = { TextButton(onClick = viewModel::cancelDelete) { Text("cancel") } },
+        )
+    }
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Box(
@@ -187,14 +213,33 @@ fun EntryDetailScreen(
                         entry = state.entry,
                         gitStatus = state.gitStatus,
                     )
-                    if (sessionActive && unlockState is UnlockState.Decrypted && unlockState.canEdit) {
+                    if (canChangeEntry) {
                         Spacer(Modifier.height(16.dp))
-                        PassSecondaryButton(onClick = viewModel::startEditing, label = "edit")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PassSecondaryButton(
+                                onClick = viewModel::startEditing,
+                                label = "edit",
+                                modifier = Modifier.weight(1f),
+                                enabled = !deleting,
+                            )
+                            PassSecondaryButton(
+                                onClick = viewModel::requestDelete,
+                                label = "delete",
+                                modifier = Modifier.weight(1f),
+                                enabled = !deleting,
+                                danger = true,
+                            )
+                        }
+                    }
+                    when (val deletion = state.deletion) {
+                        EntryDeletion.Deleting -> Text("deleting entry…", style = PassType.Caption, color = PassColorsDark.TextDim)
+                        is EntryDeletion.Failed -> ErrorMessage(deletion.message)
+                        else -> Unit
                     }
                 }
             }
 
-            if (resumed && unlockState is UnlockState.Idle) {
+            if (!deleting && resumed && unlockState is UnlockState.Idle) {
                 PassPrimaryButton(
                     onClick = { viewModel.authenticate(activity) },
                     label = "decrypt",
