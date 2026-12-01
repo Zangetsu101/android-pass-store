@@ -29,6 +29,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.rotate
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -273,16 +275,18 @@ internal fun CustomizePanel(
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(settings.note, style = captionSmall, modifier = Modifier.weight(1f))
-                    if (!settings.isDefault) {
-                        Text(
-                            "reset",
-                            style = captionSmall.copy(color = PassColorsDark.Accent),
-                            modifier =
-                                Modifier
-                                    .clickable(enabled = enabled, role = Role.Button) { onChange(GeneratorSettings()) }
-                                    .padding(4.dp),
-                        )
-                    }
+                    // The reset link always takes its space, so that the row keeps its height when the link shows or hides.
+                    val canReset = !settings.isDefault
+                    Text(
+                        "reset",
+                        style = captionSmall.copy(color = PassColorsDark.Accent),
+                        modifier =
+                            Modifier
+                                .alpha(if (canReset) 1f else 0f)
+                                .then(if (canReset) Modifier else Modifier.clearAndSetSemantics {})
+                                .clickable(enabled = enabled && canReset, role = Role.Button) { onChange(GeneratorSettings()) }
+                                .padding(4.dp),
+                    )
                 }
             }
         }
