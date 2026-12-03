@@ -2,11 +2,11 @@
 package com.zangetsu101.pass.addotp
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zangetsu101.pass.browser.AutoLock
 import com.zangetsu101.pass.browser.Copied
 import com.zangetsu101.pass.browser.EntryPathChecker
 import com.zangetsu101.pass.browser.InsertPathCheck
@@ -147,15 +147,7 @@ internal sealed interface TargetUnlock {
         /** The label of the OTP Line that the save replaces, or null when the entry has none. */
         val replacedOtp: OtpLabel?
             get() =
-                if (!source.entry.hasOtp) {
-                    null
-                } else {
-                    when (val otp = credentials.otp) {
-                        is Otp.Totp -> otp.label
-                        is Otp.Invalid -> otp.label
-                        null -> null
-                    } ?: OtpLabel(null, null)
-                }
+                if (source.entry.hasOtp) credentials.otp?.label ?: OtpLabel.None else null
 
         override fun toString() = "Decrypted($path)"
     }
@@ -189,8 +181,7 @@ internal class AddOtpViewModel
 
         private var matches = emptyList<String>()
         private var decryptJob: Job? = null
-        private var autoLockJob: Job? = null
-        private var lockDeadline: Long? = null
+        private val autoLock = AutoLock(viewModelScope, ::lockTarget)
         private var copyHintJob: Job? = null
 
         init {
@@ -250,8 +241,7 @@ internal class AddOtpViewModel
             val keepUnlock = (form.unlock as? TargetUnlock.Decrypted)?.path == value
             if (!keepUnlock) {
                 decryptJob?.cancel()
-                autoLockJob?.cancel()
-                lockDeadline = null
+                autoLock.stop()
             }
             updateForm {
                 it.copy(
@@ -289,36 +279,17 @@ internal class AddOtpViewModel
                         }
                     if (_state.value.let { it is AddOtpUiState.Form && it.path == form.path }) {
                         updateForm { it.copy(unlock = unlock) }
-                        if (unlock is TargetUnlock.Decrypted) startLockTimer()
+                        if (unlock is TargetUnlock.Decrypted) autoLock.start()
                     }
                 }
         }
 
-        /** True while the decrypted entry is younger than a minute. It never moves the deadline. */
-        fun hasUnexpiredDetails(): Boolean {
-            val deadline = lockDeadline ?: return false
-            return SystemClock.elapsedRealtime() < deadline
-        }
+        fun hasUnexpiredDetails(): Boolean = autoLock.isUnexpired
 
-        /** Locks the decrypted entry when its minute is over, for example after the app was in the background. */
-        fun refreshLock() {
-            val deadline = lockDeadline ?: return
-            if (SystemClock.elapsedRealtime() >= deadline) lockTarget()
-        }
-
-        private fun startLockTimer() {
-            autoLockJob?.cancel()
-            lockDeadline = SystemClock.elapsedRealtime() + LOCK_AFTER_MILLIS
-            autoLockJob =
-                viewModelScope.launch {
-                    delay(LOCK_AFTER_MILLIS)
-                    refreshLock()
-                }
-        }
+        fun refreshLock() = autoLock.refresh()
 
         private fun lockTarget() {
-            autoLockJob?.cancel()
-            lockDeadline = null
+            autoLock.stop()
             updateForm { if (it.unlock is TargetUnlock.Decrypted) it.copy(unlock = TargetUnlock.Locked) else it }
         }
 
@@ -444,4 +415,3 @@ private fun rejectionDetail(problem: OtpProblem) =
     }
 
 private const val PATH_KEY = "path"
-private const val LOCK_AFTER_MILLIS = 60_000L

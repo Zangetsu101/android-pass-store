@@ -25,7 +25,7 @@ internal fun editCommitMessage(
 /** The message that `pass otp insert` uses. [name] is the entry path without `.gpg`. */
 internal fun otpInsertCommitMessage(name: String) = "Add OTP secret for $name to store."
 
-/** The messages that `pass otp append` uses. It uses the second one when it [replace]s an OTP Line. */
+/** The messages that `pass otp append` uses. It uses the second one when [replace] is true. */
 internal fun otpAppendCommitMessage(
     name: String,
     replace: Boolean,

@@ -57,7 +57,7 @@ import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
 
-/** The form that saves the OTP Line of an OTP Link to an entry. Back and the top bar arrow [onClose] the screen. */
+/** The form that saves the OTP Line of an OTP Link to an entry. Back and the top bar arrow call [onClose]. */
 @Composable
 internal fun AddOtpForm(
     viewModel: AddOtpViewModel,
@@ -68,8 +68,7 @@ internal fun AddOtpForm(
     val clipboardTimeoutSeconds by viewModel.clipboardTimeoutSeconds.collectAsState()
     val resumed = rememberResumed(viewModel, onResume = viewModel::refreshLock)
     BackHandler(enabled = !form.saving, onBack = onClose)
-    // A collected decrypted form can outlive the lock check at resume. The skeleton shows instead.
-    val unlock = form.unlock.takeIf { it !is TargetUnlock.Decrypted || (resumed && viewModel.hasUnexpiredDetails()) } ?: TargetUnlock.Locked
+    val unlock = visibleUnlock(form.unlock, resumed, viewModel.hasUnexpiredDetails())
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -97,7 +96,7 @@ internal fun AddOtpForm(
                                         onToggleFieldReveal = viewModel::toggleFieldReveal,
                                         onCopyField = viewModel::copyField,
                                     ),
-                            ) { ReplacedOtpRow(form.replacedOtp ?: OtpLabel(null, null)) }
+                            ) { form.replacedOtp?.let { ReplacedOtpRow(it) } }
                         }
 
                         is TargetUnlock.Failed -> {
@@ -167,6 +166,16 @@ private fun TargetPathField(
             },
     )
 }
+
+/**
+ * The unlock state that the form shows. A decrypted entry shows only while the screen is resumed and its minute runs.
+ * The collected state can still hold a decrypted entry after the lock check at resume.
+ */
+private fun visibleUnlock(
+    unlock: TargetUnlock,
+    resumed: Boolean,
+    unexpired: Boolean,
+): TargetUnlock = if (unlock is TargetUnlock.Decrypted && !(resumed && unexpired)) TargetUnlock.Locked else unlock
 
 /** The other matches of the link. A path that names an entry gets no fuzzy suggestions. */
 private fun targetSuggestions(

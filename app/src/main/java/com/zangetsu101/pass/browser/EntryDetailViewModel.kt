@@ -2,7 +2,6 @@
 package com.zangetsu101.pass.browser
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -194,10 +193,9 @@ class EntryDetailViewModel
         private val random = SecureRandom()
         private var clipClearJob: Job? = null
         private var otpHintJob: Job? = null
-        private var autoLockJob: Job? = null
+        private val autoLock = AutoLock(viewModelScope, ::lock)
         private var decryptJob: Job? = null
         private var rawEntry: RawEntry? = null
-        private var lockDeadline: Long? = null
         private var initialAuthenticationStarted = false
 
         fun onScreenEntered(activity: FragmentActivity) {
@@ -221,8 +219,7 @@ class EntryDetailViewModel
         fun lock() {
             decryptJob?.cancel()
             otpHintJob?.cancel()
-            autoLockJob?.cancel()
-            lockDeadline = null
+            autoLock.stop()
             rawEntry = null
             _state.update {
                 it.copy(
@@ -234,15 +231,9 @@ class EntryDetailViewModel
         }
 
         // Read-only guard for collected snapshots; never refresh or extend the deadline here.
-        fun hasUnexpiredDetails(): Boolean {
-            val deadline = lockDeadline ?: return false
-            return SystemClock.elapsedRealtime() < deadline
-        }
+        fun hasUnexpiredDetails(): Boolean = autoLock.isUnexpired
 
-        fun refreshLock() {
-            val deadline = lockDeadline ?: return
-            if (SystemClock.elapsedRealtime() >= deadline) lock()
-        }
+        fun refreshLock() = autoLock.refresh()
 
         init {
             viewModelScope.launch {
@@ -438,9 +429,8 @@ class EntryDetailViewModel
                 _state.update { it.copy(mode = EntryDetailMode.ViewEntry, gitStatus = GitStatus.Tracked(saved)) }
                 return
             }
-            autoLockJob?.cancel()
             rawEntry = if (savedAfterTimeout) null else decrypted.rawEntry
-            lockDeadline = SystemClock.elapsedRealtime() + 60_000L
+            autoLock.start()
             _state.update {
                 it.copy(
                     unlockState = UnlockState.Decrypted(decrypted.credentials, canEdit = rawEntry != null),
@@ -449,11 +439,6 @@ class EntryDetailViewModel
                     showingSavedEntry = savedAfterTimeout,
                 )
             }
-            autoLockJob =
-                viewModelScope.launch {
-                    delay(60_000L)
-                    refreshLock()
-                }
         }
 
         fun toggleReveal() {

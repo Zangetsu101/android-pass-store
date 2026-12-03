@@ -53,13 +53,11 @@ class AddOtpActivity : FragmentActivity() {
 
     @Inject lateinit var sessionOperations: SessionOperations
 
-    private var link by mutableStateOf("")
-
-    private var linkCount by mutableIntStateOf(0)
+    private var request by mutableStateOf(LinkRequest(0, ""))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        link = intent?.dataString.orEmpty()
+        request = LinkRequest(0, intent?.dataString.orEmpty())
         enableEdgeToEdge()
         setContent {
             PassTheme {
@@ -68,7 +66,9 @@ class AddOtpActivity : FragmentActivity() {
                     entryWriter.pushFailures.collect { snackbar.showSnackbar("saved locally · push failed") }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    key(linkCount) { AddOtpFlow("add-otp-$linkCount", link, sessionOperations, onClose = ::finish, onSetUp = ::openApp) }
+                    key(
+                        request.count,
+                    ) { AddOtpFlow("add-otp-${request.count}", request.link, sessionOperations, onClose = ::finish, onSetUp = ::openApp) }
                     SnackbarHost(
                         hostState = snackbar,
                         modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
@@ -81,8 +81,7 @@ class AddOtpActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        link = intent.dataString.orEmpty()
-        linkCount++
+        request = LinkRequest(request.count + 1, intent.dataString.orEmpty())
     }
 
     private fun openApp() {
@@ -90,6 +89,12 @@ class AddOtpActivity : FragmentActivity() {
         finish()
     }
 }
+
+/** A link and its number among the links that this activity opened. Each link gets its own view models. */
+private data class LinkRequest(
+    val count: Int,
+    val link: String,
+)
 
 @Composable
 private fun AddOtpFlow(
