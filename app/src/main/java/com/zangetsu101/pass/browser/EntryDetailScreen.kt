@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,7 +94,7 @@ fun EntryDetailScreen(
     val activity = LocalActivity.current as FragmentActivity
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumed by remember(viewModel, lifecycleOwner) { mutableStateOf(false) }
+    val resumed = rememberResumed(viewModel, onResume = viewModel::refreshLock)
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
         if (!deleting) {
@@ -103,20 +104,7 @@ fun EntryDetailScreen(
     }
 
     DisposableEffect(viewModel, lifecycleOwner, activity) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    viewModel.refreshLock()
-                    resumed = true
-                } else if (event == Lifecycle.Event.ON_PAUSE) {
-                    resumed = false
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations)
-        }
+        onDispose { viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations) }
     }
 
     if (state.deletion == EntryDeletion.Deleted) {
@@ -759,4 +747,32 @@ private fun ShimmerBlock(
                 .height(height)
                 .background(PassColorsDark.Raised, PassShapes.extraSmall),
     )
+}
+
+/**
+ * True while the screen is resumed. A screen hides its secrets while it is not resumed, so the recents preview shows none.
+ * [onResume] runs at each resume, before the screen shows its content again.
+ */
+@Composable
+internal fun rememberResumed(
+    key: Any?,
+    onResume: () -> Unit,
+): Boolean {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember(key, lifecycleOwner) { mutableStateOf(false) }
+    val currentOnResume by rememberUpdatedState(onResume)
+    DisposableEffect(key, lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    currentOnResume()
+                    resumed = true
+                } else if (event == Lifecycle.Event.ON_PAUSE) {
+                    resumed = false
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return resumed
 }

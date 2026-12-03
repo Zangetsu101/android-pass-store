@@ -2,6 +2,7 @@
 package com.zangetsu101.pass.addotp
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.SavedStateHandle
 import com.zangetsu101.pass.browser.EntryPathChecker
@@ -29,12 +30,15 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -63,6 +67,7 @@ class AddOtpViewModelTest {
     private val preferences = mockk<AppPreferences>()
     private val activity = mockk<FragmentActivity>(relaxed = true)
     private val commit = FileCommitInfo("abc1234", Instant.EPOCH)
+    private var elapsed: Long? = null
 
     private fun entry(path: String): PassEntry {
         val parts = path.split('/')
@@ -77,6 +82,8 @@ class AddOtpViewModelTest {
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        mockkStatic(SystemClock::class)
+        every { SystemClock.elapsedRealtime() } answers { elapsed ?: testDispatcher.scheduler.currentTime }
         index.value = listOf(githubWork, github, entry("cards/visa/personal").copy(isCard = true))
         every { passStore.index } returns index
         every { preferences.remoteUrl } returns flowOf("git@github.com:alice/store.git")
@@ -87,6 +94,7 @@ class AddOtpViewModelTest {
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
+        unmockkStatic(SystemClock::class)
     }
 
     private fun TestScope.viewModel(uri: String = link): AddOtpViewModel {
@@ -112,7 +120,7 @@ class AddOtpViewModelTest {
     fun `a link that pass cannot read opens the error screen without the secret`() =
         runTest {
             val invalid = viewModel("otpauth://totp/Acme:alice?secret=1").state.value as AddOtpUiState.Rejected
-            assertEquals("invalid otpauth URI", invalid.reason)
+            assertEquals("invalid otpauth uri", invalid.reason)
             assertEquals(OtpLabel("Acme", "alice"), invalid.label)
 
             val hotp = viewModel("otpauth://hotp/Example:alice?secret=MY&counter=0").state.value as AddOtpUiState.Rejected
@@ -215,6 +223,19 @@ class AddOtpViewModelTest {
         }
 
     @Test
+    fun `the replace row names an old line that pass cannot read`() =
+        runTest {
+            coEvery { decryption.decryptForEntryDetail(github, activity) } returns
+                decrypted("pw\notpauth://hotp/Old:bob?secret=MY&counter=0\n")
+            val vm = viewModel()
+
+            vm.decrypt(activity)
+            runCurrent()
+
+            assertEquals("Old · bob", vm.form.replacedOtp?.name)
+        }
+
+    @Test
     fun `another path, a cancelled prompt or the end of the session locks the form`() =
         runTest {
             coEvery { decryption.decryptForEntryDetail(any(), activity) } returns decrypted("pw\n")
@@ -235,6 +256,27 @@ class AddOtpViewModelTest {
             coEvery { decryption.decryptForEntryDetail(any(), activity) } throws BiometricAuthException("cancelled")
             vm.decrypt(activity)
             runCurrent()
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+        }
+
+    @Test
+    fun `the decrypted entry locks after a minute as on entry detail`() =
+        runTest {
+            coEvery { decryption.decryptForEntryDetail(github, activity) } returns decrypted("pw\n")
+            val vm = viewModel()
+            vm.decrypt(activity)
+            runCurrent()
+
+            advanceTimeBy(59_000)
+            assertTrue(vm.hasUnexpiredDetails())
+            advanceTimeBy(1_001)
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+
+            vm.decrypt(activity)
+            runCurrent()
+            elapsed = testScheduler.currentTime + 60_000
+            assertFalse(vm.hasUnexpiredDetails())
+            vm.refreshLock()
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
         }
 

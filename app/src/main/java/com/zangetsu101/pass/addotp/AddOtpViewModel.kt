@@ -2,6 +2,7 @@
 package com.zangetsu101.pass.addotp
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -12,6 +13,7 @@ import com.zangetsu101.pass.browser.InsertPathCheck
 import com.zangetsu101.pass.browser.PassCommand
 import com.zangetsu101.pass.browser.UnlockState
 import com.zangetsu101.pass.browser.copySecretToClipboard
+import com.zangetsu101.pass.browser.type
 import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.decryption.EditableEntry
@@ -30,6 +32,7 @@ import com.zangetsu101.pass.otp.parseOtp
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryWriter
+import com.zangetsu101.pass.passstore.PATH_CHANGED_MESSAGE
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.passstore.SavedEntry
@@ -74,12 +77,7 @@ internal sealed interface AddOtpUiState {
     ) : AddOtpUiState {
         private val decrypted get() = unlock as? TargetUnlock.Decrypted
 
-        /** The label of the OTP Line that the save replaces, or null when the entry has none. */
-        val replacedOtp: OtpLabel?
-            get() =
-                decrypted?.takeIf { it.source.entry.hasOtp }?.let {
-                    (it.credentials.otp as? Otp.Totp)?.label ?: OtpLabel(null, null)
-                }
+        val replacedOtp: OtpLabel? get() = decrypted?.replacedOtp
 
         val command: PassCommand
             get() =
@@ -146,6 +144,19 @@ internal sealed interface TargetUnlock {
     ) : TargetUnlock {
         val credentials: Credentials get() = view.credentials
 
+        /** The label of the OTP Line that the save replaces, or null when the entry has none. */
+        val replacedOtp: OtpLabel?
+            get() =
+                if (!source.entry.hasOtp) {
+                    null
+                } else {
+                    when (val otp = credentials.otp) {
+                        is Otp.Totp -> otp.label
+                        is Otp.Invalid -> otp.label
+                        null -> null
+                    } ?: OtpLabel(null, null)
+                }
+
         override fun toString() = "Decrypted($path)"
     }
 }
@@ -178,23 +189,15 @@ internal class AddOtpViewModel
 
         private var matches = emptyList<String>()
         private var decryptJob: Job? = null
+        private var autoLockJob: Job? = null
+        private var lockDeadline: Long? = null
         private var copyHintJob: Job? = null
 
         init {
             viewModelScope.launch { start() }
             viewModelScope.launch {
                 sessionOperations.sessionState.collect { session ->
-                    if (session !is SessionState.Active) {
-                        updateForm {
-                            if (it.unlock is TargetUnlock.Decrypted) {
-                                it.copy(
-                                    unlock = TargetUnlock.Locked,
-                                )
-                            } else {
-                                it
-                            }
-                        }
-                    }
+                    if (session !is SessionState.Active) lockTarget()
                 }
             }
             viewModelScope.launch {
@@ -245,7 +248,11 @@ internal class AddOtpViewModel
             if (form.saving) return
             savedState[PATH_KEY] = value
             val keepUnlock = (form.unlock as? TargetUnlock.Decrypted)?.path == value
-            if (!keepUnlock) decryptJob?.cancel()
+            if (!keepUnlock) {
+                decryptJob?.cancel()
+                autoLockJob?.cancel()
+                lockDeadline = null
+            }
             updateForm {
                 it.copy(
                     path = value,
@@ -258,6 +265,7 @@ internal class AddOtpViewModel
         }
 
         fun decrypt(activity: FragmentActivity) {
+            refreshLock()
             val form = _state.value as? AddOtpUiState.Form ?: return
             val target = form.target as? OtpTarget.Existing ?: return
             if (form.unlock is TargetUnlock.Decrypting || form.unlock is TargetUnlock.Decrypted) return
@@ -279,8 +287,39 @@ internal class AddOtpViewModel
                         } catch (error: Exception) {
                             TargetUnlock.Failed(error.message ?: "decryption failed")
                         }
-                    updateForm { if (it.path == form.path) it.copy(unlock = unlock) else it }
+                    if (_state.value.let { it is AddOtpUiState.Form && it.path == form.path }) {
+                        updateForm { it.copy(unlock = unlock) }
+                        if (unlock is TargetUnlock.Decrypted) startLockTimer()
+                    }
                 }
+        }
+
+        /** True while the decrypted entry is younger than a minute. It never moves the deadline. */
+        fun hasUnexpiredDetails(): Boolean {
+            val deadline = lockDeadline ?: return false
+            return SystemClock.elapsedRealtime() < deadline
+        }
+
+        /** Locks the decrypted entry when its minute is over, for example after the app was in the background. */
+        fun refreshLock() {
+            val deadline = lockDeadline ?: return
+            if (SystemClock.elapsedRealtime() >= deadline) lockTarget()
+        }
+
+        private fun startLockTimer() {
+            autoLockJob?.cancel()
+            lockDeadline = SystemClock.elapsedRealtime() + LOCK_AFTER_MILLIS
+            autoLockJob =
+                viewModelScope.launch {
+                    delay(LOCK_AFTER_MILLIS)
+                    refreshLock()
+                }
+        }
+
+        private fun lockTarget() {
+            autoLockJob?.cancel()
+            lockDeadline = null
+            updateForm { if (it.unlock is TargetUnlock.Decrypted) it.copy(unlock = TargetUnlock.Locked) else it }
         }
 
         fun cancelSession() {
@@ -321,7 +360,7 @@ internal class AddOtpViewModel
         private suspend fun insert(path: EntryPath): Pair<PassEntry, SavedEntry> {
             when (val check = pathChecker.check(path)) {
                 InsertPathCheck.Available -> Unit
-                is InsertPathCheck.Existing -> throw EntrySaveError("entry changed on disk · check the path and try again")
+                is InsertPathCheck.Existing -> throw EntrySaveError(PATH_CHANGED_MESSAGE)
                 is InsertPathCheck.Unavailable -> throw EntrySaveError(check.message)
             }
             val saved = writer.insertOtp(path, link)
@@ -349,13 +388,16 @@ internal class AddOtpViewModel
         fun toggleFieldReveal(index: Int) = updateDecrypted { it.toggleField(index) }
 
         fun copySecret() {
+            refreshLock()
             val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
             if (view.credentials.secret.isEmpty()) return
-            copy("password", String(view.credentials.secret))
+            val target = form()?.target as? OtpTarget.Existing ?: return
+            copy(target.entry.type.secretLabel, String(view.credentials.secret))
             updateDecrypted { it.copy(copied = Copied.Secret) }
         }
 
         fun copyField(index: Int) {
+            refreshLock()
             val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
             val field = view.notes.fields.getOrNull(index) ?: return
             copy(field.key, field.value)
@@ -372,6 +414,7 @@ internal class AddOtpViewModel
         private fun form() = _state.value as? AddOtpUiState.Form
 
         private fun updateDecrypted(update: (UnlockState.Decrypted) -> UnlockState.Decrypted) {
+            refreshLock()
             updateForm { form ->
                 val unlock = form.unlock as? TargetUnlock.Decrypted ?: return@updateForm form
                 form.copy(unlock = unlock.copy(view = update(unlock.view)))
@@ -401,3 +444,4 @@ private fun rejectionDetail(problem: OtpProblem) =
     }
 
 private const val PATH_KEY = "path"
+private const val LOCK_AFTER_MILLIS = 60_000L

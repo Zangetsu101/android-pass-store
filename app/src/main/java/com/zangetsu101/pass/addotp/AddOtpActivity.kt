@@ -127,7 +127,8 @@ private fun AddOtpFlow(
 }
 
 /**
- * Entry detail of the saved entry, as the only screen of this flow. The first one shows the decrypt from the form.
+ * Entry detail of the saved entry, as the only screen of this flow.
+ * The first entry detail shows the entry that the form decrypted, so it does not decrypt again.
  * After the session ends, the passphrase starts a new entry detail, which decrypts again.
  */
 @Composable

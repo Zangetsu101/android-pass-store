@@ -46,6 +46,7 @@ import com.zangetsu101.pass.browser.PathSuggestion
 import com.zangetsu101.pass.browser.PathTone
 import com.zangetsu101.pass.browser.SaveFooter
 import com.zangetsu101.pass.browser.SecretSkeleton
+import com.zangetsu101.pass.browser.rememberResumed
 import com.zangetsu101.pass.browser.type
 import com.zangetsu101.pass.otp.OtpLabel
 import com.zangetsu101.pass.passstore.EntryPath
@@ -65,7 +66,10 @@ internal fun AddOtpForm(
 ) {
     val activity = LocalActivity.current as FragmentActivity
     val clipboardTimeoutSeconds by viewModel.clipboardTimeoutSeconds.collectAsState()
+    val resumed = rememberResumed(viewModel, onResume = viewModel::refreshLock)
     BackHandler(enabled = !form.saving, onBack = onClose)
+    // A collected decrypted form can outlive the lock check at resume. The skeleton shows instead.
+    val unlock = form.unlock.takeIf { it !is TargetUnlock.Decrypted || (resumed && viewModel.hasUnexpiredDetails()) } ?: TargetUnlock.Locked
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -80,7 +84,7 @@ internal fun AddOtpForm(
                 val target = form.target
                 if (target is OtpTarget.Existing) {
                     Spacer(Modifier.height(20.dp))
-                    when (val unlock = form.unlock) {
+                    when (unlock) {
                         is TargetUnlock.Decrypted -> {
                             DecryptedContent(
                                 unlock = unlock.view,
@@ -108,11 +112,11 @@ internal fun AddOtpForm(
                     }
                 }
             }
-            if (form.target is OtpTarget.Existing && form.unlock !is TargetUnlock.Decrypted) {
+            if (form.target is OtpTarget.Existing && unlock !is TargetUnlock.Decrypted) {
                 PassPrimaryButton(
                     onClick = { viewModel.decrypt(activity) },
                     label = "decrypt",
-                    enabled = form.unlock !is TargetUnlock.Decrypting,
+                    enabled = unlock !is TargetUnlock.Decrypting,
                     modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp),
                 )
             } else {
@@ -205,10 +209,9 @@ internal fun AddOtpRejected(
                 ErrorMessage(rejected.reason)
                 Spacer(Modifier.height(6.dp))
                 Text(rejected.detail, style = PassType.Caption.copy(color = PassColorsDark.TextDim))
-                val rows = listOfNotNull(rejected.label?.issuer?.let { "issuer" to it }, rejected.label?.account?.let { "account" to it })
-                if (rows.isNotEmpty()) {
+                if (rejected.label?.name != null) {
                     Spacer(Modifier.height(20.dp))
-                    LinkCard(rows)
+                    LinkCard(rejected.label)
                 }
             }
             Row(
@@ -228,7 +231,8 @@ internal fun AddOtpRejected(
 
 /** The issuer and the account from the link, in the style of the metadata card. */
 @Composable
-private fun LinkCard(rows: List<Pair<String, String>>) {
+private fun LinkCard(label: OtpLabel) {
+    val rows = listOfNotNull(label.issuer?.let { "issuer" to it }, label.account?.let { "account" to it })
     Text("from the link", style = PassType.Label)
     Spacer(Modifier.height(6.dp))
     Column(

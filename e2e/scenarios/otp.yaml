@@ -82,7 +82,7 @@ appId: com.zangetsu101.pass
     visible: "otp"
     timeout: 60000
 - assertVisible: "password"
-- assertVisible: "error: invalid otpauth URI"
+- assertVisible: "error: invalid otpauth uri"
 - assertVisible: "no code available"
 - assertNotVisible: "(?s).*otpauth://.*"
 - takeScreenshot: otp-invalid

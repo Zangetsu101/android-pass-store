@@ -47,7 +47,7 @@ sealed interface Otp {
 enum class OtpProblem(
     val message: String,
 ) {
-    Malformed("invalid otpauth URI"),
+    Malformed("invalid otpauth uri"),
     Hotp("hotp is not supported"),
 }
 

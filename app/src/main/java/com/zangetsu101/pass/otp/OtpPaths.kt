@@ -6,8 +6,9 @@ import java.util.Locale
 
 /**
  * The entries that can take the otp of [label], best match first, as paths without `.gpg`.
- * The issuer slug must equal the first label of the domain (`github` → `github.com/alice`)
- * or the first label of a file name with a site in it (`proton` → `mail/proton.me`). An entry whose name is the account ranks first. Cards never match.
+ * The issuer slug must equal the first part of the domain (`github` → `github.com/alice`).
+ * It can also equal the first part of a file name with a site in it (`proton` → `mail/proton.me`).
+ * An entry whose name is the account ranks first. Cards never match.
  */
 internal fun otpTargetMatches(
     label: OtpLabel,
@@ -17,10 +18,10 @@ internal fun otpTargetMatches(
     val account = label.account?.lowercase(Locale.ROOT)
     val accountNames = listOfNotNull(account, account?.substringBefore('@'))
 
-    fun firstLabel(name: String?) = name?.lowercase(Locale.ROOT)?.substringBefore('.')
+    fun firstPart(name: String?) = name?.lowercase(Locale.ROOT)?.substringBefore('.')
     return entries
         .filter { !it.isCard }
-        .filter { firstLabel(it.domain) == issuer || ('.' in it.username && firstLabel(it.username) == issuer) }
+        .filter { firstPart(it.domain) == issuer || ('.' in it.username && firstPart(it.username) == issuer) }
         .sortedByDescending {
             it.username.lowercase(Locale.ROOT) in
                 accountNames
