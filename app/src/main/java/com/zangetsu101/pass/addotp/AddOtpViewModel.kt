@@ -23,10 +23,10 @@ import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.otp.OtpLabel
+import com.zangetsu101.pass.otp.OtpProblem
 import com.zangetsu101.pass.otp.defaultOtpPath
 import com.zangetsu101.pass.otp.otpTargetMatches
 import com.zangetsu101.pass.otp.parseOtp
-import com.zangetsu101.pass.otp.parseOtpLabel
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryWriter
@@ -59,7 +59,7 @@ internal sealed interface AddOtpUiState {
         val reason: String,
         val detail: String,
         val label: OtpLabel?,
-        val setUp: Boolean = false,
+        val offerSetUp: Boolean = false,
     ) : AddOtpUiState
 
     data class Form(
@@ -150,7 +150,7 @@ internal sealed interface TargetUnlock {
     }
 }
 
-/** The add otp screen: it adds the otp from an `otpauth://` link to an entry, or makes an OTP-only Entry. */
+/** The add otp screen: it saves the OTP Line of an OTP Link to an entry, or makes an OTP-only Entry. */
 @HiltViewModel(assistedFactory = AddOtpViewModel.Factory::class)
 internal class AddOtpViewModel
     @AssistedInject
@@ -203,7 +203,6 @@ internal class AddOtpViewModel
         }
 
         private suspend fun start() {
-            val label = parseOtpLabel(link)
             val otp =
                 when (val parsed = parseOtp(link)) {
                     is Otp.Totp -> {
@@ -211,7 +210,7 @@ internal class AddOtpViewModel
                     }
 
                     is Otp.Invalid -> {
-                        _state.value = AddOtpUiState.Rejected(parsed.reason, rejectionDetail(parsed.reason), label)
+                        _state.value = AddOtpUiState.Rejected(parsed.reason, rejectionDetail(parsed.problem), parsed.label)
                         return
                     }
                 }
@@ -220,8 +219,8 @@ internal class AddOtpViewModel
                     AddOtpUiState.Rejected(
                         "set up pass.android first",
                         "there is no password store on this device yet. import your gpg key and clone your store, then open the link again.",
-                        label,
-                        setUp = true,
+                        otp.label,
+                        offerSetUp = true,
                     )
                 return
             }
@@ -345,12 +344,9 @@ internal class AddOtpViewModel
                 }
         }
 
-        fun toggleReveal() = updateDecrypted { it.copy(secretRevealed = !it.secretRevealed) }
+        fun toggleReveal() = updateDecrypted { it.toggleSecret() }
 
-        fun toggleFieldReveal(index: Int) =
-            updateDecrypted {
-                it.copy(revealedFields = if (index in it.revealedFields) it.revealedFields - index else it.revealedFields + index)
-            }
+        fun toggleFieldReveal(index: Int) = updateDecrypted { it.toggleField(index) }
 
         fun copySecret() {
             val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
@@ -398,11 +394,10 @@ internal class AddOtpViewModel
         }
     }
 
-private fun rejectionDetail(reason: String) =
-    if (reason == "hotp is not supported") {
-        "this link is for a counter-based code. pass.android reads only time-based (totp) codes."
-    } else {
-        "pass.android cannot read an otp from this link."
+private fun rejectionDetail(problem: OtpProblem) =
+    when (problem) {
+        OtpProblem.Hotp -> "this link is for a counter-based code. pass.android reads only time-based (totp) codes."
+        OtpProblem.Malformed -> "pass.android cannot read an otp from this link."
     }
 
 private const val PATH_KEY = "path"

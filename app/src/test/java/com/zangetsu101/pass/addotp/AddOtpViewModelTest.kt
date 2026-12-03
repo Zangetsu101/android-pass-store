@@ -117,7 +117,7 @@ class AddOtpViewModelTest {
 
             val hotp = viewModel("otpauth://hotp/Example:alice?secret=MY&counter=0").state.value as AddOtpUiState.Rejected
             assertEquals("hotp is not supported", hotp.reason)
-            assertFalse(hotp.setUp)
+            assertFalse(hotp.offerSetUp)
         }
 
     @Test
@@ -128,7 +128,7 @@ class AddOtpViewModelTest {
             val rejected = viewModel().state.value as AddOtpUiState.Rejected
 
             assertEquals("set up pass.android first", rejected.reason)
-            assertTrue(rejected.setUp)
+            assertTrue(rejected.offerSetUp)
         }
 
     @Test

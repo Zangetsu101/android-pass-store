@@ -35,9 +35,20 @@ sealed interface Otp {
         override fun toString(): String = "Totp(digits=$digits, period=$period, algorithm=$algorithm, label=$label)"
     }
 
+    /** [label] is null when the line is not an `otpauth://` link. */
     data class Invalid(
-        val reason: String,
-    ) : Otp
+        val problem: OtpProblem,
+        val label: OtpLabel? = null,
+    ) : Otp {
+        val reason: String get() = problem.message
+    }
+}
+
+enum class OtpProblem(
+    val message: String,
+) {
+    Malformed("invalid otpauth URI"),
+    Hotp("hotp is not supported"),
 }
 
 /** The issuer and the account from the label of an `otpauth://` link. They are not secret. */
@@ -52,47 +63,41 @@ data class OtpLabel(
 private val otpPattern = Regex("""^otpauth://(totp|hotp)(/(([^:?]+)?(:([^:?]*))?)(:([0-9]+))?)?\?(.+)$""")
 
 /** Errors are fixed messages: parser exceptions can contain the secret URI. */
-fun parseOtp(line: String): Otp =
-    try {
-        val match = requireNotNull(otpPattern.matchEntire(line.trimStart(' ', '\t')))
-        if (match.groupValues[1] == "hotp") {
-            Otp.Invalid("hotp is not supported")
-        } else {
-            val parameters = mutableMapOf<String, String>()
-            for (part in match.groupValues[9].split('&')) {
-                val pair = part.split('=', limit = 2)
-                require(pair.size == 2)
-                val key = URLDecoder.decode(pair[0], "UTF-8")
-                require(key !in parameters)
-                parameters[key] = URLDecoder.decode(pair[1], "UTF-8")
-            }
-            val digits = parameters["digits"]?.toInt() ?: 6
-            require(digits in 6..8)
-            val period = parameters["period"]?.toLong() ?: 30L
-            require(period > 0)
-            val algorithm = (parameters["algorithm"] ?: "SHA1").uppercase(Locale.ROOT)
-            require(algorithm in setOf("SHA1", "SHA256", "SHA512"))
-            val secret = requireNotNull(parameters["secret"]).replace(" ", "").replace("-", "")
-            Otp.Totp(decodeBase32(secret), digits, period, algorithm, label(match, parameters["issuer"]))
+fun parseOtp(line: String): Otp {
+    val match = otpPattern.matchEntire(line.trimStart(' ', '\t')) ?: return Otp.Invalid(OtpProblem.Malformed)
+    val parameters =
+        try {
+            parameters(match.groupValues[9])
+        } catch (_: Exception) {
+            return Otp.Invalid(OtpProblem.Malformed, label(match, null))
         }
+    val label = label(match, parameters["issuer"])
+    if (match.groupValues[1] == "hotp") return Otp.Invalid(OtpProblem.Hotp, label)
+    return try {
+        val digits = parameters["digits"]?.toInt() ?: 6
+        require(digits in 6..8)
+        val period = parameters["period"]?.toLong() ?: 30L
+        require(period > 0)
+        val algorithm = (parameters["algorithm"] ?: "SHA1").uppercase(Locale.ROOT)
+        require(algorithm in setOf("SHA1", "SHA256", "SHA512"))
+        val secret = requireNotNull(parameters["secret"]).replace(" ", "").replace("-", "")
+        Otp.Totp(decodeBase32(secret), digits, period, algorithm, label)
     } catch (_: Exception) {
-        Otp.Invalid("invalid otpauth URI")
+        Otp.Invalid(OtpProblem.Malformed, label)
     }
+}
 
-/** The label of an `otpauth://` link, also for a link that [parseOtp] rejects. It is null when [line] is not such a link. */
-fun parseOtpLabel(line: String): OtpLabel? =
-    try {
-        val match = otpPattern.matchEntire(line.trimStart(' ', '\t')) ?: return null
-        val issuer =
-            match.groupValues[9]
-                .split('&')
-                .map { it.split('=', limit = 2) }
-                .firstOrNull { it.size == 2 && URLDecoder.decode(it[0], "UTF-8") == "issuer" }
-                ?.let { URLDecoder.decode(it[1], "UTF-8") }
-        label(match, issuer)
-    } catch (_: IllegalArgumentException) {
-        null
+private fun parameters(query: String): Map<String, String> {
+    val parameters = mutableMapOf<String, String>()
+    for (part in query.split('&')) {
+        val pair = part.split('=', limit = 2)
+        require(pair.size == 2)
+        val key = URLDecoder.decode(pair[0], "UTF-8")
+        require(key !in parameters)
+        parameters[key] = URLDecoder.decode(pair[1], "UTF-8")
     }
+    return parameters
+}
 
 /** The label is `issuer:account` or `account`. The `issuer` parameter wins over the prefix. */
 private fun label(

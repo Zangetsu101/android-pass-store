@@ -7,7 +7,7 @@ import java.util.Locale
 /**
  * The entries that can take the otp of [label], best match first, as paths without `.gpg`.
  * The issuer slug must equal the first label of the domain (`github` → `github.com/alice`)
- * or the first label of a Flat Store file name (`proton` → `proton.me`). An entry whose name is the account ranks first. Cards never match.
+ * or the first label of a file name with a site in it (`proton` → `mail/proton.me`). An entry whose name is the account ranks first. Cards never match.
  */
 internal fun otpTargetMatches(
     label: OtpLabel,
@@ -20,16 +20,20 @@ internal fun otpTargetMatches(
     fun firstLabel(name: String?) = name?.lowercase(Locale.ROOT)?.substringBefore('.')
     return entries
         .filter { !it.isCard }
-        .filter { entry ->
-            val flatStore = '/' !in entry.path && '.' in entry.username
-            firstLabel(entry.domain) == issuer || (flatStore && firstLabel(entry.username) == issuer)
-        }.sortedByDescending { it.username.lowercase(Locale.ROOT) in accountNames }
-        .map { it.path.removeSuffix(".gpg") }
+        .filter { firstLabel(it.domain) == issuer || ('.' in it.username && firstLabel(it.username) == issuer) }
+        .sortedByDescending {
+            it.username.lowercase(Locale.ROOT) in
+                accountNames
+        }.map { it.path.removeSuffix(".gpg") }
 }
 
-/** The path that a new OTP-only Entry gets: `otp/<issuer slug>/<account>`. A missing part is left out. */
+/**
+ * The path that a new OTP-only Entry gets: `otp/<issuer slug>/<account>`. A missing part is left out.
+ * The folder gets no dot, so autofill does not read it as the domain of a site.
+ */
 internal fun defaultOtpPath(label: OtpLabel): String {
-    val parts = listOfNotNull(label.issuer?.let(::slug), label.account?.let(::segment)).filter { it.isNotEmpty() }
+    val folder = label.issuer?.let(::slug)?.replace('.', '-')
+    val parts = listOfNotNull(folder, label.account?.let(::segment)).filter { it.isNotEmpty() }
     return if (parts.isEmpty()) "" else (listOf("otp") + parts).joinToString("/")
 }
 

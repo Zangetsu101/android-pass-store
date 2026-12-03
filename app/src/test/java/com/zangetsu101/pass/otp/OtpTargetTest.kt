@@ -22,6 +22,7 @@ class OtpTargetTest {
             entry("dev/github.com/alice"),
             entry("dev/gitlab.com/alice"),
             entry("proton.me"),
+            entry("mail/tutanota.com"),
             entry("work/aws.amazon.com/alice"),
             entry("cards/github.com/alice", isCard = true),
         )
@@ -38,6 +39,7 @@ class OtpTargetTest {
     @Test
     fun `the issuer matches the file name of a Flat Store entry`() {
         assertEquals(listOf("proton.me"), otpTargetMatches(OtpLabel("Proton", "alice@proton.me"), store))
+        assertEquals(listOf("mail/tutanota.com"), otpTargetMatches(OtpLabel("Tutanota", "alice"), store))
     }
 
     @Test
@@ -58,5 +60,7 @@ class OtpTargetTest {
         assertEquals("otp/acme/a-b", defaultOtpPath(OtpLabel("Acme", "a/b")))
         assertEquals("otp/acme", defaultOtpPath(OtpLabel("Acme", null)))
         assertEquals("", defaultOtpPath(OtpLabel(null, null)))
+        // A dot would make the folder look like a site, and autofill would offer the entry there.
+        assertEquals("otp/example-com/alice", defaultOtpPath(OtpLabel("example.com", "alice")))
     }
 }

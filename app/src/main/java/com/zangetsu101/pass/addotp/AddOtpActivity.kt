@@ -43,7 +43,7 @@ import java.util.UUID
 import javax.inject.Inject
 
 /**
- * Opens an `otpauth://` link, for example from the camera app, and adds its otp to the store.
+ * Opens an OTP Link, for example from the camera app, and saves its OTP Line to the store.
  * It runs in its own task affinity, so back always returns to the app that sent the link.
  * A new link while the screen is on top starts the flow again in the same activity.
  */
@@ -55,8 +55,7 @@ class AddOtpActivity : FragmentActivity() {
 
     private var link by mutableStateOf("")
 
-    /** Counts the links that this activity opened. Each link gets its own view models and screen state. */
-    private var launch by mutableIntStateOf(0)
+    private var linkCount by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +68,7 @@ class AddOtpActivity : FragmentActivity() {
                     entryWriter.pushFailures.collect { snackbar.showSnackbar("saved locally · push failed") }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    key(launch) { AddOtpFlow("add-otp-$launch", link, sessionOperations, onClose = ::finish, onSetUp = ::openApp) }
+                    key(linkCount) { AddOtpFlow("add-otp-$linkCount", link, sessionOperations, onClose = ::finish, onSetUp = ::openApp) }
                     SnackbarHost(
                         hostState = snackbar,
                         modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
@@ -83,7 +82,7 @@ class AddOtpActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         link = intent.dataString.orEmpty()
-        launch++
+        linkCount++
     }
 
     private fun openApp() {
@@ -164,14 +163,14 @@ private fun SavedEntryDetail(
     )
 }
 
-/** The passphrase screen of the app. Each time it shows, it starts with an empty field. */
+/** The passphrase screen of the app. */
 @Composable
 private fun SessionGate(
     onSuccess: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val key = rememberSaveable { "session-start-${UUID.randomUUID()}" }
-    val viewModel: SessionStartViewModel = hiltViewModel(key = key)
+    val keyForEachShow = rememberSaveable { "session-start-${UUID.randomUUID()}" }
+    val viewModel: SessionStartViewModel = hiltViewModel(key = keyForEachShow)
     BackHandler(onBack = onBack)
     SessionStartScreen(viewModel = viewModel, onSuccess = onSuccess)
 }

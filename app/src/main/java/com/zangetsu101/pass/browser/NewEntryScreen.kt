@@ -309,23 +309,15 @@ private fun EntryPathField(
     onPick: (PathSuggestion) -> Unit,
     onChange: (String) -> Unit,
 ) {
-    val color =
-        when {
-            error != null -> PassColorsDark.Danger
-            exists -> PassColorsDark.Warning
-            else -> PassColorsDark.Border2
-        }
     PathField(
         input = input,
-        borderColor = color,
-        message =
+        status =
             when {
-                error != null -> error
-                exists -> "already exists · saving overwrites it (-f)"
-                suggestions.isEmpty() -> hint
-                else -> null
+                error != null -> PathStatus(error, PathTone.Error)
+                exists -> PathStatus("already exists · saving overwrites it (-f)", PathTone.Warning)
+                suggestions.isEmpty() -> PathStatus(hint)
+                else -> PathStatus(null)
             },
-        messageColor = if (error != null || exists) color else PassColorsDark.TextDim,
         enabled = enabled,
         suggestions = suggestions,
         onPick = onPick,
@@ -334,13 +326,19 @@ private fun EntryPathField(
     if (cardWarning) CardFolderWarning(enabled, onAddCardFolder)
 }
 
+internal enum class PathTone { Normal, Warning, Error }
+
+/** The line under the path field. [tone] also sets the color of the field border. */
+internal data class PathStatus(
+    val message: String?,
+    val tone: PathTone = PathTone.Normal,
+)
+
 /** The store path field with its suggestions and the line under it. A [tag] shows at the end of the field. */
 @Composable
 internal fun PathField(
     input: String,
-    borderColor: Color,
-    message: String?,
-    messageColor: Color,
+    status: PathStatus,
     enabled: Boolean,
     suggestions: List<PathSuggestion>,
     onPick: (PathSuggestion) -> Unit,
@@ -349,6 +347,12 @@ internal fun PathField(
 ) {
     var typed by remember { mutableStateOf(TextFieldValue(input)) }
     val value = typed.syncedWith(input)
+    val borderColor =
+        when (status.tone) {
+            PathTone.Normal -> PassColorsDark.Border2
+            PathTone.Warning -> PassColorsDark.Warning
+            PathTone.Error -> PassColorsDark.Danger
+        }
     Text("store path", style = PassType.Label)
     Spacer(Modifier.height(6.dp))
     Column(
@@ -394,11 +398,11 @@ internal fun PathField(
             PathSuggestions(suggestions, enabled, onPick)
         }
     }
-    if (message != null) {
+    if (status.message != null) {
         Text(
-            text = message,
+            text = status.message,
             style = PassType.Caption.copy(fontSize = 9.sp),
-            color = messageColor,
+            color = if (status.tone == PathTone.Normal) PassColorsDark.TextDim else borderColor,
             modifier = Modifier.padding(top = 6.dp),
         )
     }

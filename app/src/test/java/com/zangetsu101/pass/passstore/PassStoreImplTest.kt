@@ -246,6 +246,16 @@ class PassStoreImplTest {
         }
 
     @Test
+    fun `resolveByPackage skips a folder that is not a whole site domain`() =
+        runBlocking {
+            createGpgFile("otp/github/alice.gpg")
+            createGpgFile("web/hub.com/alice.gpg")
+            store.buildIndex()
+
+            assertTrue(store.resolveByPackage("com.github.android").isEmpty())
+        }
+
+    @Test
     fun `search is case-insensitive`() =
         runBlocking {
             createGpgFile("web/GitHub.com/Alice.gpg")

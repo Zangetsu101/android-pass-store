@@ -111,9 +111,9 @@ class TotpTest {
             "otpauth://totp/test?secret=MZ",
             "$base%",
         )) {
-            assertEquals(Otp.Invalid("invalid otpauth URI"), parseOtp(line), line)
+            assertEquals(OtpProblem.Malformed, (parseOtp(line) as Otp.Invalid).problem, line)
         }
-        assertEquals(Otp.Invalid("hotp is not supported"), parseOtp("otpauth://hotp/test?secret=MY&counter=0"))
+        assertEquals(OtpProblem.Hotp, (parseOtp("otpauth://hotp/test?secret=MY&counter=0") as Otp.Invalid).problem)
         assertFalse(parseOtp(base).toString().contains("GEZD"))
     }
 
@@ -146,7 +146,8 @@ class TotpTest {
 
     @Test
     fun `read the label of a link that pass cannot use`() {
-        assertEquals(OtpLabel("Example", "alice"), parseOtpLabel("otpauth://hotp/Example:alice?secret=MY&counter=0"))
-        assertEquals(null, parseOtpLabel("https://example.com"))
+        assertEquals(OtpLabel("Example", "alice"), (parseOtp("otpauth://hotp/Example:alice?secret=MY&counter=0") as Otp.Invalid).label)
+        assertEquals(OtpLabel("Acme", "bob"), (parseOtp("otpauth://totp/x:bob?secret=1&issuer=Acme") as Otp.Invalid).label)
+        assertEquals(null, (parseOtp("https://example.com") as Otp.Invalid).label)
     }
 }

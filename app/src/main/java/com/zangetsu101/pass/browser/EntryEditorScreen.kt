@@ -158,7 +158,7 @@ internal fun EntryEditorScreen(
                 )
                 if (editor.hasOtp) {
                     Spacer(Modifier.height(16.dp))
-                    OtpKeptRow()
+                    OtpStatusRow(AnnotatedString("otp · kept as-is"))
                 }
             }
             SaveFooter(
@@ -369,10 +369,11 @@ private fun NoteChipRow(
     }
 }
 
+/** A one-line note in the place of the otp card, such as `otp · kept as-is`. */
 @Composable
-private fun OtpKeptRow() {
+internal fun OtpStatusRow(text: AnnotatedString) {
     Text(
-        "otp · kept as-is",
+        text,
         style = PassType.Caption,
         modifier =
             Modifier

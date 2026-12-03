@@ -62,6 +62,10 @@ sealed class UnlockState {
         val revealedFields: Set<Int> = emptySet(),
     ) : UnlockState() {
         val notes: EntryNotes by lazy { parseEntryNotes(credentials.notes) }
+
+        fun toggleSecret() = copy(secretRevealed = !secretRevealed)
+
+        fun toggleField(index: Int) = copy(revealedFields = if (index in revealedFields) revealedFields - index else revealedFields + index)
     }
 
     data class Failed(
@@ -455,7 +459,7 @@ class EntryDetailViewModel
         fun toggleReveal() {
             refreshLock()
             val current = _state.value.unlockState as? UnlockState.Decrypted ?: return
-            _state.update { it.copy(unlockState = current.copy(secretRevealed = !current.secretRevealed)) }
+            _state.update { it.copy(unlockState = current.toggleSecret()) }
         }
 
         fun copySecret() {
@@ -469,8 +473,7 @@ class EntryDetailViewModel
         fun toggleFieldReveal(index: Int) {
             refreshLock()
             val current = _state.value.unlockState as? UnlockState.Decrypted ?: return
-            val revealed = if (index in current.revealedFields) current.revealedFields - index else current.revealedFields + index
-            _state.update { it.copy(unlockState = current.copy(revealedFields = revealed)) }
+            _state.update { it.copy(unlockState = current.toggleField(index)) }
         }
 
         fun copyField(index: Int) {

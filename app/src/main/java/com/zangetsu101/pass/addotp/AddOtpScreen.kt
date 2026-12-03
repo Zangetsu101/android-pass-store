@@ -39,8 +39,11 @@ import com.zangetsu101.pass.browser.EntryPathOptions
 import com.zangetsu101.pass.browser.ErrorMessage
 import com.zangetsu101.pass.browser.NotesSkeleton
 import com.zangetsu101.pass.browser.OtpCard
+import com.zangetsu101.pass.browser.OtpStatusRow
 import com.zangetsu101.pass.browser.PathField
+import com.zangetsu101.pass.browser.PathStatus
 import com.zangetsu101.pass.browser.PathSuggestion
+import com.zangetsu101.pass.browser.PathTone
 import com.zangetsu101.pass.browser.SaveFooter
 import com.zangetsu101.pass.browser.SecretSkeleton
 import com.zangetsu101.pass.browser.type
@@ -53,7 +56,7 @@ import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
 
-/** The form that adds the otp from a link to an entry. Back and the top bar arrow [onClose] the screen. */
+/** The form that saves the OTP Line of an OTP Link to an entry. Back and the top bar arrow [onClose] the screen. */
 @Composable
 internal fun AddOtpForm(
     viewModel: AddOtpViewModel,
@@ -136,29 +139,18 @@ private fun TargetPathField(
     val folders by viewModel.folders.collectAsState()
     val options =
         remember(entries, folders) { EntryPathOptions(entries.filterNot { it.isCard }.map { it.path.removeSuffix(".gpg") }, folders) }
-    val suggestions =
-        remember(options, form.path, form.otherMatches, form.target) {
-            // A path that names an entry shows only the other matches of the link, not the entries with a similar name.
-            when {
-                form.otherMatches.isNotEmpty() -> form.otherMatches.map { PathSuggestion(it, folder = false, match = 0 until 0) }
-                form.target is OtpTarget.Existing -> emptyList()
-                else -> options.suggestions(EntryPath(form.path))
-            }
-        }
+    val suggestions = remember(options, form.path, form.otherMatches, form.target) { targetSuggestions(form, options) }
     val target = form.target
-    val error = (target as? OtpTarget.Invalid)?.message
     PathField(
         input = form.path,
-        borderColor = if (error != null) PassColorsDark.Danger else PassColorsDark.Border2,
-        message =
+        status =
             when {
-                error != null -> error
-                suggestions.isNotEmpty() -> null
-                target is OtpTarget.Existing -> "adds the otp to this entry"
-                target == OtpTarget.New -> "new otp-only entry"
-                else -> null
+                target is OtpTarget.Invalid -> PathStatus(target.message, PathTone.Error)
+                suggestions.isNotEmpty() -> PathStatus(null)
+                target is OtpTarget.Existing -> PathStatus("adds the otp to this entry")
+                target == OtpTarget.New -> PathStatus("new otp-only entry")
+                else -> PathStatus(null)
             },
-        messageColor = if (error != null) PassColorsDark.Danger else PassColorsDark.TextDim,
         enabled = !form.saving,
         suggestions = suggestions,
         onPick = { viewModel.updatePath(if (it.folder) "${it.path}/" else it.path) },
@@ -172,21 +164,26 @@ private fun TargetPathField(
     )
 }
 
-/** Takes the place of the otp card when the save replaces the OTP Line. It copies the editor's `otp · kept as-is` row. */
+/** The other matches of the link. A path that names an entry gets no fuzzy suggestions. */
+private fun targetSuggestions(
+    form: AddOtpUiState.Form,
+    options: EntryPathOptions,
+): List<PathSuggestion> =
+    when {
+        form.otherMatches.isNotEmpty() -> form.otherMatches.map { PathSuggestion(it, folder = false, match = 0 until 0) }
+        form.target is OtpTarget.Existing -> emptyList()
+        else -> options.suggestions(EntryPath(form.path))
+    }
+
+/** Takes the place of the otp card when the save replaces the OTP Line. */
 @Composable
 private fun ReplacedOtpRow(old: OtpLabel) {
-    Text(
+    OtpStatusRow(
         buildAnnotatedString {
             append("otp · ")
             withStyle(SpanStyle(color = PassColorsDark.Warning)) { append("replaced") }
             old.name?.let { append(" · was $it") }
         },
-        style = PassType.Caption,
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .border(1.dp, PassColorsDark.Border, PassShapes.small)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
     )
 }
 
@@ -218,7 +215,7 @@ internal fun AddOtpRejected(
                 Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (rejected.setUp) {
+                if (rejected.offerSetUp) {
                     PassSecondaryButton(onClick = onClose, label = "close", modifier = Modifier.weight(1f))
                     PassPrimaryButton(onClick = onSetUp, label = "set up", modifier = Modifier.weight(1f))
                 } else {
