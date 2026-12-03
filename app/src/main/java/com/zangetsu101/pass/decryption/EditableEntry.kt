@@ -56,13 +56,31 @@ internal class EditableEntry(
                 }
                 if (noteEdits != null) addAll(noteEdits.last())
             }
-        return buildString {
+        return join(result)
+    }
+
+    /**
+     * The file with [uri] as its OTP Line, as `pass otp append` writes it. [uri] replaces the first OTP Line,
+     * or goes after the last line when there is none. Every other line stays as it is.
+     */
+    fun withOtp(uri: String): String {
+        val index = lines.indexOfFirst { isOtpLine(it.text) }
+        val result =
+            if (index >= 0) {
+                lines.toMutableList().also { it[index] = Line(uri, it[index].ending) }
+            } else {
+                lines + Line(uri, "")
+            }
+        return join(result)
+    }
+
+    private fun join(result: List<Line>) =
+        buildString {
             result.forEachIndexed { index, line ->
                 append(line.text)
                 append(if (index == result.lastIndex) finalEnding else line.ending.ifEmpty { defaultEnding })
             }
         }
-    }
 
     private fun editNotes(notes: String): List<List<Line>> {
         val updated = if (notes.isEmpty()) emptyList() else notes.lines()

@@ -12,4 +12,11 @@ class CommitMessageTest {
         assertEquals("Edit password for dev/github using editor.", editCommitMessage("dev/github", PasswordSource.Given))
         assertEquals("Replace generated password for dev/github.", editCommitMessage("dev/github", PasswordSource.Generated))
     }
+
+    @Test
+    fun `otp commit messages match the messages from pass-otp`() {
+        assertEquals("Add OTP secret for otp/github/alice to store.", otpInsertCommitMessage("otp/github/alice"))
+        assertEquals("Append OTP secret for dev/github.com/alice.", otpAppendCommitMessage("dev/github.com/alice", replace = false))
+        assertEquals("Replace OTP secret for dev/github.com/alice.", otpAppendCommitMessage("dev/github.com/alice", replace = true))
+    }
 }

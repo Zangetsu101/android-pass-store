@@ -30,6 +30,7 @@ import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
+import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -200,6 +201,13 @@ class EntryDetailViewModel
             if (initialAuthenticationStarted) return
             initialAuthenticationStarted = true
             authenticate(activity)
+        }
+
+        /** Shows an entry that another screen saved and decrypted, so the screen asks for no second decrypt. */
+        internal fun showSavedEntry(saved: SavedEntry) {
+            if (initialAuthenticationStarted) return
+            initialAuthenticationStarted = true
+            showCredentials(saved.entry, saved = saved.commit)
         }
 
         fun onScreenDisposed(changingConfigurations: Boolean) {

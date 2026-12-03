@@ -96,6 +96,54 @@ class EntryWriter
                 refreshIndex()
             }.await()
 
+        /** Adds [uri] to [entry] as `pass otp append` does. It replaces the OTP Line that the entry has. */
+        internal suspend fun addOtp(
+            entry: PassEntry,
+            source: EntryEditSource,
+            uri: String,
+        ) = scope
+            .async {
+                val name = entry.path.removeSuffix(".gpg")
+                val plaintext = source.entry.withOtp(uri)
+                lateinit var rawEntry: RawEntry
+                val message = otpAppendCommitMessage(name, replace = source.entry.hasOtp)
+                val commit =
+                    gitSync.commitEdit(entry.path, message) { root, original ->
+                        if (!source.ciphertextDigest.contentEquals(original.ciphertextDigest())) {
+                            throw EntrySaveError("entry changed on disk · decrypt it again")
+                        }
+                        val encryption = EntryEncryption(keyStore.publicKeySource())
+                        val ciphertext = encryption.encrypt(root, entry.path, plaintext)
+                        rawEntry = RawEntry(plaintext, ciphertext.ciphertextDigest())
+                        EncryptedEdit(ciphertext, encryption.author())
+                    }
+                pushInBackground(reportFailure = true)
+                scope.launch { refreshIndex() }
+                SavedEntry(DecryptedEntry(parseCredentials(plaintext, entry.username), rawEntry), commit)
+            }.await()
+
+        /** Makes an OTP-only Entry at [path] as `pass otp insert` does. The path must be free. */
+        internal suspend fun insertOtp(
+            path: EntryPath,
+            uri: String,
+        ) = scope
+            .async {
+                path.error?.let { throw EntrySaveError(it) }
+                val plaintext = "$uri\n"
+                lateinit var rawEntry: RawEntry
+                val commit =
+                    gitSync.commitInsert(path.filePath, otpInsertCommitMessage(path.value)) { root, original ->
+                        if (original != null) throw EntrySaveError("entry changed on disk · check the path and try again")
+                        val encryption = EntryEncryption(keyStore.publicKeySource())
+                        val ciphertext = encryption.encrypt(root, path.filePath, plaintext)
+                        rawEntry = RawEntry(plaintext, ciphertext.ciphertextDigest())
+                        EncryptedEdit(ciphertext, encryption.author())
+                    }
+                pushInBackground(reportFailure = true)
+                refreshIndex()
+                SavedEntry(DecryptedEntry(parseCredentials(plaintext, path.name), rawEntry), commit)
+            }.await()
+
         internal suspend fun delete(
             entry: PassEntry,
             expectedDigest: ByteArray,

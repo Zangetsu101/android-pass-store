@@ -49,4 +49,20 @@ class EditableEntryTest {
         val entry = EditableEntry("password\nnotes")
         assertEquals("password\n\nnew\n  ", entry.render("password", "\nnew\n  "))
     }
+
+    @Test
+    fun `a new OTP line goes after the last line with the endings of the file`() {
+        val uri = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
+        assertEquals("pw\nuser: alice\n$uri\n", EditableEntry("pw\nuser: alice\n").withOtp(uri))
+        assertEquals("pw\r\nnote\r\n$uri\r\n", EditableEntry("pw\r\nnote\r\n").withOtp(uri))
+        assertEquals("pw\n$uri", EditableEntry("pw").withOtp(uri))
+    }
+
+    @Test
+    fun `a new OTP line replaces only the first OTP line and keeps every other line`() {
+        val uri = "otpauth://totp/GitLab:alice?secret=JBSWY3DPEHPK3PXP"
+        val original = "pw\r\n  otpauth://totp/old?secret=MY\r\nnote\notpauth://second\n"
+        assertEquals("pw\r\n$uri\r\nnote\notpauth://second\n", EditableEntry(original).withOtp(uri))
+        assertEquals("$uri\n", EditableEntry("otpauth://totp/old?secret=MY\n").withOtp(uri))
+    }
 }

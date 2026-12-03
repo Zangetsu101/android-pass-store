@@ -13,6 +13,7 @@ sealed interface Otp {
         val digits: Int,
         val period: Long,
         val algorithm: String,
+        val label: OtpLabel = OtpLabel(null, null),
     ) : Otp {
         fun code(epochSeconds: Long): String {
             val mac = Mac.getInstance("Hmac$algorithm")
@@ -31,12 +32,21 @@ sealed interface Otp {
 
         fun secondsRemaining(epochSeconds: Long): Long = period - epochSeconds % period
 
-        override fun toString(): String = "Totp(digits=$digits, period=$period, algorithm=$algorithm)"
+        override fun toString(): String = "Totp(digits=$digits, period=$period, algorithm=$algorithm, label=$label)"
     }
 
     data class Invalid(
         val reason: String,
     ) : Otp
+}
+
+/** The issuer and the account from the label of an `otpauth://` link. They are not secret. */
+data class OtpLabel(
+    val issuer: String?,
+    val account: String?,
+) {
+    /** The text that the otp card shows, such as `GitLab · alice`, or null when the link has no name. */
+    val name: String? get() = listOfNotNull(issuer, account).joinToString(" · ").ifEmpty { null }
 }
 
 private val otpPattern = Regex("""^otpauth://(totp|hotp)(/(([^:?]+)?(:([^:?]*))?)(:([0-9]+))?)?\?(.+)$""")
@@ -63,11 +73,43 @@ fun parseOtp(line: String): Otp =
             val algorithm = (parameters["algorithm"] ?: "SHA1").uppercase(Locale.ROOT)
             require(algorithm in setOf("SHA1", "SHA256", "SHA512"))
             val secret = requireNotNull(parameters["secret"]).replace(" ", "").replace("-", "")
-            Otp.Totp(decodeBase32(secret), digits, period, algorithm)
+            Otp.Totp(decodeBase32(secret), digits, period, algorithm, label(match, parameters["issuer"]))
         }
     } catch (_: Exception) {
         Otp.Invalid("invalid otpauth URI")
     }
+
+/** The label of an `otpauth://` link, also for a link that [parseOtp] rejects. It is null when [line] is not such a link. */
+fun parseOtpLabel(line: String): OtpLabel? =
+    try {
+        val match = otpPattern.matchEntire(line.trimStart(' ', '\t')) ?: return null
+        val issuer =
+            match.groupValues[9]
+                .split('&')
+                .map { it.split('=', limit = 2) }
+                .firstOrNull { it.size == 2 && URLDecoder.decode(it[0], "UTF-8") == "issuer" }
+                ?.let { URLDecoder.decode(it[1], "UTF-8") }
+        label(match, issuer)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+/** The label is `issuer:account` or `account`. The `issuer` parameter wins over the prefix. */
+private fun label(
+    match: MatchResult,
+    issuerParameter: String?,
+): OtpLabel {
+    // A label is a URI path, so `+` stays a plus sign. A broken escape keeps the raw text.
+    fun decoded(index: Int): String? {
+        val raw = match.groupValues[index]
+        val text = runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
+        return text.trim().ifEmpty { null }
+    }
+    val hasPrefix = match.groupValues[5].isNotEmpty()
+    val prefix = if (hasPrefix) decoded(4) else null
+    val account = if (hasPrefix) decoded(6) else decoded(4)
+    return OtpLabel(issuerParameter?.trim()?.ifEmpty { null } ?: prefix, account)
+}
 
 private fun decodeBase32(encoded: String): ByteArray {
     require(encoded.all { it in 'A'..'Z' || it in 'a'..'z' || it in '2'..'7' || it == '=' })
