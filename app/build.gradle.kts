@@ -31,8 +31,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Keep the literal versionName: .github/scripts/version-name.sh reads it.
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
         // CI sets a YYMMDDHH versionCode, so that each stable and nightly build upgrades
         // the one before it. See .github/workflows/build-apk.yml.
         providers.gradleProperty("versionCode").orNull?.let { versionCode = it.toInt() }
