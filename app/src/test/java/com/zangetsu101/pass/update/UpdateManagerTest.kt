@@ -5,16 +5,11 @@ import android.content.Intent
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.zangetsu101.pass.preferences.AppPreferences
 import io.mockk.mockk
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -32,7 +27,7 @@ class UpdateManagerTest {
     @TempDir
     lateinit var dir: File
 
-    private lateinit var dataScope: CoroutineScope
+    private lateinit var testScope: TestScope
     private lateinit var prefs: AppPreferences
     private val releases = FakeReleaseSource()
     private val http = FakeUpdateHttp()
@@ -45,13 +40,14 @@ class UpdateManagerTest {
 
     @BeforeEach
     fun setUp() {
-        dataScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        prefs = AppPreferences(PreferenceDataStoreFactory.create(scope = dataScope, produceFile = { File(dir, "prefs.preferences_pb") }))
-    }
-
-    @AfterEach
-    fun tearDown() {
-        dataScope.cancel()
+        testScope = TestScope()
+        prefs =
+            AppPreferences(
+                PreferenceDataStoreFactory.create(
+                    scope = testScope.backgroundScope,
+                    produceFile = { File(dir, "prefs.preferences_pb") },
+                ),
+            )
     }
 
     private fun TestScope.manager(installed: InstalledVersion = stableInstall) =
@@ -73,7 +69,7 @@ class UpdateManagerTest {
 
     @Test
     fun `a check that finds a release shows the banner and records the time`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             val manager = manager()
 
@@ -89,7 +85,7 @@ class UpdateManagerTest {
 
     @Test
     fun `a check without a newer release reports up to date`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(release(3))
             val manager = manager()
 
@@ -102,7 +98,7 @@ class UpdateManagerTest {
 
     @Test
     fun `the automatic check on stable waits 24 hours after a check that succeeded`() =
-        runTest {
+        testScope.runTest {
             val manager = manager()
             manager.checkIfDue().join()
             assertEquals(1, releases.requestedChannels.size)
@@ -118,7 +114,7 @@ class UpdateManagerTest {
 
     @Test
     fun `the automatic check on nightly waits 24 hours`() =
-        runTest {
+        testScope.runTest {
             val manager = manager()
             manager.setChannel(UpdateChannel.NIGHTLY).join()
             assertEquals(listOf(UpdateChannel.NIGHTLY), releases.requestedChannels)
@@ -134,7 +130,7 @@ class UpdateManagerTest {
 
     @Test
     fun `the manual check ignores the throttle`() =
-        runTest {
+        testScope.runTest {
             val manager = manager()
             manager.checkNow().join()
             manager.checkNow().join()
@@ -144,7 +140,7 @@ class UpdateManagerTest {
 
     @Test
     fun `the automatic check fails silently and tries again on the next app open`() =
-        runTest {
+        testScope.runTest {
             releases.failure = IOException("no network")
             val manager = manager()
 
@@ -158,7 +154,7 @@ class UpdateManagerTest {
 
     @Test
     fun `the manual check shows why it failed`() =
-        runTest {
+        testScope.runTest {
             releases.failure = IOException("no network")
             val manager = manager()
 
@@ -169,7 +165,7 @@ class UpdateManagerTest {
 
     @Test
     fun `dismissing the banner leaves a dot until a newer release appears`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             val manager = manager()
             manager.checkNow().join()
@@ -192,7 +188,7 @@ class UpdateManagerTest {
 
     @Test
     fun `switching to nightly checks at once and offers the prerelease`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(nightly)
             val manager = manager()
             manager.checkNow().join()
@@ -208,7 +204,7 @@ class UpdateManagerTest {
 
     @Test
     fun `switching back to stable drops the nightly release that the last check found`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(nightly)
             val manager = manager()
             manager.setChannel(UpdateChannel.NIGHTLY).join()
@@ -223,7 +219,7 @@ class UpdateManagerTest {
 
     @Test
     fun `a nightly build on stable waits for a stable release with a higher versionCode`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             val manager = manager(installed = InstalledVersion(nightly.versionCode, nightly.versionName))
 
@@ -244,7 +240,7 @@ class UpdateManagerTest {
 
     @Test
     fun `the last result survives a restart and disappears once that release is installed`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             manager().checkNow().join()
 
@@ -259,7 +255,7 @@ class UpdateManagerTest {
 
     @Test
     fun `an update asks for the install permission before it downloads`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             http.serve(stable, apkBytes)
             installer.canInstall = false
@@ -282,7 +278,7 @@ class UpdateManagerTest {
 
     @Test
     fun `a denied install permission closes the prompt and downloads nothing`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             installer.canInstall = false
             val manager = manager()
@@ -300,7 +296,7 @@ class UpdateManagerTest {
 
     @Test
     fun `a verified APK goes to the installer`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             http.serve(stable, apkBytes)
             val manager = manager()
@@ -321,7 +317,7 @@ class UpdateManagerTest {
 
     @Test
     fun `a checksum mismatch discards the APK and retry downloads again`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             http.serve(stable, apkBytes, publishedHashOf = "tampered".toByteArray())
             val manager = manager()
@@ -345,7 +341,7 @@ class UpdateManagerTest {
 
     @Test
     fun `closing a download error hides it`() =
-        runTest {
+        testScope.runTest {
             releases.releases = listOf(stable)
             val manager = manager()
             manager.checkNow().join()
@@ -363,7 +359,7 @@ class UpdateManagerTest {
 
     @Test
     fun `install results move the download state`() =
-        runTest {
+        testScope.runTest {
             val manager = manager()
             val confirmation = mockk<Intent>()
 
