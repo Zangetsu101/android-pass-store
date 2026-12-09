@@ -44,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,7 +95,6 @@ fun EntryDetailScreen(
     val unlocker = LocalEntryUnlocker.current
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    var resumed by remember(viewModel, lifecycleOwner) { mutableStateOf(false) }
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
         if (!deleting) {
@@ -108,11 +106,10 @@ fun EntryDetailScreen(
     DisposableEffect(viewModel, lifecycleOwner, activity) {
         val observer =
             LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    viewModel.refreshLock()
-                    resumed = true
-                } else if (event == Lifecycle.Event.ON_PAUSE) {
-                    resumed = false
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> viewModel.onLifecycleChanged(resumed = true)
+                    Lifecycle.Event.ON_PAUSE -> viewModel.onLifecycleChanged(resumed = false)
+                    else -> Unit
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -143,13 +140,7 @@ fun EntryDetailScreen(
     }
     BackHandler(onBack = leaveEntry)
 
-    // A collected decrypted snapshot may outlive the synchronous resume lock check.
-    val unlockState =
-        if (!resumed || (state.unlockState is UnlockState.Decrypted && !viewModel.hasUnexpiredDetails())) {
-            UnlockState.Idle
-        } else {
-            state.unlockState
-        }
+    val unlockState = state.unlockState
 
     val canChangeEntry = sessionActive && unlockState is UnlockState.Decrypted && unlockState.canEdit
     if (canChangeEntry && state.deletion == EntryDeletion.Confirming) {
@@ -243,7 +234,7 @@ fun EntryDetailScreen(
                 }
             }
 
-            if (!deleting && resumed && unlockState is UnlockState.Idle) {
+            if (!deleting && state.resumed && unlockState is UnlockState.Idle) {
                 PassPrimaryButton(
                     onClick = { viewModel.authenticate(unlocker) },
                     label = "decrypt",
@@ -686,26 +677,6 @@ private fun NotesSkeleton() {
     ) {
         ShimmerBlock(height = bodyHeight, modifier = Modifier.fillMaxWidth(0.85f))
         ShimmerBlock(height = bodyHeight, modifier = Modifier.fillMaxWidth(0.60f))
-    }
-}
-
-@Composable
-private fun MetadataSkeleton() {
-    Text("metadata", style = PassType.Label)
-    Spacer(Modifier.height(6.dp))
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(PassShapes.small)
-                .background(PassColorsDark.Surface)
-                .border(1.dp, PassColorsDark.Border2, PassShapes.small),
-    ) {
-        MetaRow("path", "…")
-        HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
-        MetaRow("modified", "…")
-        HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
-        MetaRow("commit", "…")
     }
 }
 

@@ -29,8 +29,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -189,10 +191,37 @@ class EntryDetailViewModelTest {
             runCurrent()
 
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
-            assertEquals(saved, (vm.state.value.unlockState as UnlockState.Decrypted).credentials)
+            assertEquals(UnlockState.Decrypted(saved, canEdit = false), vm.state.value.unlockState)
             assertEquals(GitStatus.Tracked(commit), vm.state.value.gitStatus)
             vm.startEditing()
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(UnlockState.Idle, vm.state.value.unlockState)
+        }
+
+    @Test
+    fun `a save after a manual session end locks the saved entry`() =
+        runTest {
+            val session = MutableStateFlow<SessionState>(SessionState.Active)
+            every { mockSessionOperations.sessionState } returns session
+            val rawEntry = RawEntry("old password\nnotes", byteArrayOf(1))
+            unlockAnswer = { DecryptedEntry(fakeCredentials, rawEntry) }
+            val commit = FileCommitInfo("abc1234", Instant.EPOCH)
+            coEvery { mockWriter.save(fakeEntry, any(), "newpassword", "notes", PasswordSource.Given) } returns
+                SavedEntry(DecryptedEntry(fakeCredentials, RawEntry("newpassword\nnotes", byteArrayOf(2))), commit)
+            val vm = createViewModel()
+            vm.authenticate(unlocker)
+            runCurrent()
+            vm.startEditing()
+            vm.updateEditorPassword("newpassword")
+            vm.saveEditor()
+            session.value = SessionState.Inactive(EndReason.MANUAL)
+            runCurrent()
+
+            assertEquals(UnlockState.Idle, vm.state.value.unlockState)
+            assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
+            assertEquals(GitStatus.Tracked(commit), vm.state.value.gitStatus)
         }
 
     @Test
@@ -392,36 +421,94 @@ class EntryDetailViewModelTest {
             gitSync = mockGitSync,
             appPreferences = mockAppPreferences,
             entryWriter = mockWriter,
-        )
+        ).apply { onLifecycleChanged(resumed = true) }
+
+    private fun TestScope.collectStates(viewModel: EntryDetailViewModel): MutableList<EntryDetailUiState> {
+        val states = mutableListOf<EntryDetailUiState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { states += it } }
+        return states
+    }
 
     @Test
-    fun `stale collected details are rejected at expiry and after synchronous lock`() =
+    fun `a paused screen hides the details and a resume before the deadline shows them again`() =
         runTest(testDispatcher) {
             var elapsed = 0L
             clock.elapsed = { elapsed }
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            assertFalse(viewModel.hasUnexpiredDetails())
             viewModel.authenticate(unlocker)
             runCurrent()
-            val collected = viewModel.state.value
-            elapsed = 59_999L
-            assertTrue(viewModel.hasUnexpiredDetails())
-            elapsed = 60_000L
-            assertFalse(viewModel.hasUnexpiredDetails())
-            // The guard is read-only even before the timer or resume callback runs.
-            assertEquals(collected, viewModel.state.value)
-            viewModel.refreshLock()
-            assertTrue(collected.unlockState is UnlockState.Decrypted)
-            assertFalse(viewModel.hasUnexpiredDetails())
+            viewModel.toggleReveal()
+
+            viewModel.onLifecycleChanged(resumed = false)
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
+            assertFalse(viewModel.state.value.resumed)
+
+            elapsed = 59_999L
+            viewModel.onLifecycleChanged(resumed = true)
+            assertEquals(UnlockState.Decrypted(fakeCredentials, secretRevealed = true), viewModel.state.value.unlockState)
+            assertEquals(1, unlockCalls)
+        }
+
+    @Test
+    fun `a resume after the deadline in deep sleep never shows the details`() =
+        runTest(testDispatcher) {
+            var elapsed = 0L
+            clock.elapsed = { elapsed }
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
+            val viewModel = createViewModel()
+            val states = collectStates(viewModel)
+            viewModel.authenticate(unlocker)
+            runCurrent()
+            viewModel.onLifecycleChanged(resumed = false)
+            states.clear()
+
+            elapsed = 60_000L
+            viewModel.onLifecycleChanged(resumed = true)
+
+            assertEquals(listOf(true), states.map { it.resumed })
+            assertEquals(listOf<UnlockState>(UnlockState.Idle), states.map { it.unlockState })
+            viewModel.toggleReveal()
+            viewModel.copySecret()
+            assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
+            assertTrue(clipboard.copies.isEmpty())
 
             viewModel.authenticate(unlocker)
             runCurrent()
-            assertTrue(viewModel.hasUnexpiredDetails())
-            viewModel.lock()
-            assertFalse(viewModel.hasUnexpiredDetails())
-            assertEquals(SessionState.Active, mockSessionOperations.sessionState.value)
+            assertEquals(UnlockState.Decrypted(fakeCredentials), viewModel.state.value.unlockState)
+            assertEquals(2, unlockCalls)
+        }
+
+    @Test
+    fun `details that decrypt while the screen is paused show only after a resume`() =
+        runTest(testDispatcher) {
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
+            val viewModel = createViewModel()
+            viewModel.authenticate(unlocker)
+            viewModel.onLifecycleChanged(resumed = false)
+            runCurrent()
+            assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
+
+            viewModel.onLifecycleChanged(resumed = true)
+            assertEquals(UnlockState.Decrypted(fakeCredentials), viewModel.state.value.unlockState)
+        }
+
+    @Test
+    fun `a paused screen still locks when the session ends`() =
+        runTest(testDispatcher) {
+            val session = MutableStateFlow<SessionState>(SessionState.Active)
+            every { mockSessionOperations.sessionState } returns session
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
+            val viewModel = createViewModel()
+            viewModel.authenticate(unlocker)
+            runCurrent()
+            viewModel.onLifecycleChanged(resumed = false)
+
+            session.value = SessionState.Inactive(EndReason.MANUAL)
+            runCurrent()
+            viewModel.onLifecycleChanged(resumed = true)
+
+            assertEquals(UnlockState.Failed("Session ended — unlock again"), viewModel.state.value.unlockState)
         }
 
     @Test
@@ -433,7 +520,9 @@ class EntryDetailViewModelTest {
             runCurrent()
             viewModel.toggleReveal()
             advanceTimeBy(50_000)
+            viewModel.onLifecycleChanged(resumed = false)
             viewModel.onScreenDisposed(changingConfigurations = true)
+            viewModel.onLifecycleChanged(resumed = true)
             viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertTrue((viewModel.state.value.unlockState as UnlockState.Decrypted).secretRevealed)
@@ -452,9 +541,10 @@ class EntryDetailViewModelTest {
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
             runCurrent()
+            viewModel.onLifecycleChanged(resumed = false)
             viewModel.onScreenDisposed(changingConfigurations = true)
             elapsed = 65_000L
-            viewModel.refreshLock()
+            viewModel.onLifecycleChanged(resumed = true)
             viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
@@ -539,10 +629,12 @@ class EntryDetailViewModelTest {
             viewModel.authenticate(unlocker)
             runCurrent()
             elapsed = 50_000L
-            viewModel.refreshLock()
+            viewModel.onLifecycleChanged(resumed = false)
+            viewModel.onLifecycleChanged(resumed = true)
             assertEquals(UnlockState.Decrypted(fakeCredentials), viewModel.state.value.unlockState)
             elapsed = 60_000L
-            viewModel.refreshLock()
+            viewModel.onLifecycleChanged(resumed = false)
+            viewModel.onLifecycleChanged(resumed = true)
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
         }
 
