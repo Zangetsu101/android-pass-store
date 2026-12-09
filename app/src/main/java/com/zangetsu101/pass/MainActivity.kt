@@ -22,8 +22,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.zangetsu101.pass.browser.EntryUnlocker
-import com.zangetsu101.pass.browser.LocalEntryUnlocker
+import com.zangetsu101.pass.browser.platform.EntryUnlocker
+import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.navigation.PassAndroidNavHost
 import com.zangetsu101.pass.passstore.EntryWriter

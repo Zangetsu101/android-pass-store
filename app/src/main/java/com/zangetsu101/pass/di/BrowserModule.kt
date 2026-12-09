@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.di
 
-import com.zangetsu101.pass.browser.AndroidBrowserClock
-import com.zangetsu101.pass.browser.AndroidSecretClipboard
-import com.zangetsu101.pass.browser.BrowserClock
-import com.zangetsu101.pass.browser.SecretClipboard
+import com.zangetsu101.pass.browser.platform.AndroidBrowserClock
+import com.zangetsu101.pass.browser.platform.AndroidSecretClipboard
+import com.zangetsu101.pass.browser.platform.BrowserClock
+import com.zangetsu101.pass.browser.platform.SecretClipboard
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn

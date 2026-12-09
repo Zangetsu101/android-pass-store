@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.navigation
 
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -18,14 +14,9 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import com.zangetsu101.pass.browser.CreateEntryPolicy
-import com.zangetsu101.pass.browser.EntryBrowserScreen
-import com.zangetsu101.pass.browser.EntryBrowserViewModel
-import com.zangetsu101.pass.browser.EntryDetailScreen
-import com.zangetsu101.pass.browser.EntryDetailViewModel
-import com.zangetsu101.pass.browser.NewEntryScreen
-import com.zangetsu101.pass.browser.NewEntryViewModel
-import com.zangetsu101.pass.keymanagement.session.SessionState
+import com.zangetsu101.pass.browser.EntryBrowserRoute
+import com.zangetsu101.pass.browser.EntryDetailRoute
+import com.zangetsu101.pass.browser.NewEntryRoute
 import com.zangetsu101.pass.onboarding.CloneProgressScreen
 import com.zangetsu101.pass.onboarding.CloneProgressViewModel
 import com.zangetsu101.pass.onboarding.CloneRepoScreen
@@ -167,29 +158,20 @@ fun PassAndroidNavHost(
 
                 entry<EntryBrowser> {
                     val navVm: NavViewModel = hiltViewModel()
-                    val vm: EntryBrowserViewModel = hiltViewModel()
-                    EntryBrowserScreen(
-                        viewModel = vm,
-                        updateViewModel = hiltViewModel(),
-                        onNavigateToEntryDetail = { entry ->
-                            backStack.add(navVm.detailDestination(entry.path))
-                        },
-                        onNavigateToSettings = { backStack.add(Settings) },
-                        onNavigateToSyncPanel = { backStack.add(SyncPanel) },
+                    EntryBrowserRoute(
+                        onOpenEntry = { entry -> backStack.add(navVm.detailDestination(entry.path)) },
                         onNewEntry = { backStack.add(NewEntry(it)) },
+                        onOpenSettings = { backStack.add(Settings) },
+                        onOpenSyncPanel = { backStack.add(SyncPanel) },
                         addedPath = addedPath,
                         onAddedPathHandled = { addedPath = null },
                     )
                 }
 
                 entry<NewEntry> {
-                    val vm =
-                        hiltViewModel<NewEntryViewModel, NewEntryViewModel.Factory>(
-                            creationCallback = { factory -> factory.create(it.initialPath, policy = CreateEntryPolicy.Browser) },
-                        )
                     val navVm: NavViewModel = hiltViewModel()
-                    NewEntryScreen(
-                        viewModel = vm,
+                    NewEntryRoute(
+                        initialPath = it.initialPath,
                         onBack = { backStack.removeLastOrNull() },
                         onOpenEntry = { path ->
                             backStack.removeLastOrNull()
@@ -203,25 +185,9 @@ fun PassAndroidNavHost(
                 }
 
                 entry<EntryDetail> {
-                    val navVm: NavViewModel = hiltViewModel()
-                    val context = LocalContext.current
-                    val sessionState by navVm.sessionState.collectAsState()
-                    val maybeEntry = remember(it.entryPath) { navVm.findEntry(it.entryPath) }
-                    if (maybeEntry == null) {
-                        LaunchedEffect(Unit) {
-                            Toast.makeText(context, "entry not found", Toast.LENGTH_SHORT).show()
-                            backStack.removeLastOrNull()
-                        }
-                        return@entry
-                    }
-                    val vm =
-                        hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
-                            creationCallback = { factory -> factory.create(maybeEntry) },
-                        )
-                    EntryDetailScreen(
-                        viewModel = vm,
+                    EntryDetailRoute(
+                        entryPath = it.entryPath,
                         onBack = { backStack.removeLastOrNull() },
-                        sessionActive = sessionState is SessionState.Active,
                         onSessionRequired = {
                             if (backStack.lastOrNull() == it) {
                                 backStack.removeLastOrNull()
