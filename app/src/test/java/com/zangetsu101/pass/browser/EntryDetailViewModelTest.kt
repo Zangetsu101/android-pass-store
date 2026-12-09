@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.SystemClock
-import androidx.fragment.app.FragmentActivity
 import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.DecryptedEntry
-import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.decryption.DecryptionError
 import com.zangetsu101.pass.decryption.RawEntry
 import com.zangetsu101.pass.gitsync.FileCommitInfo
@@ -18,21 +12,16 @@ import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.keymanagement.session.SessionState
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
 import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.preferences.AppPreferences
-import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
-import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.mockkStatic
-import io.mockk.unmockkObject
-import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,13 +50,19 @@ import java.time.Instant
 class EntryDetailViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
 
-    private val mockDecryption = mockk<Decryption>()
     private val mockGitSync = mockk<GitSync>()
     private val mockSessionOperations = mockk<SessionOperations>()
     private val mockWriter = mockk<EntryWriter>()
     private val mockAppPreferences = mockk<AppPreferences>()
-    private val mockContext = mockk<Context>(relaxed = true)
-    private val mockActivity = mockk<FragmentActivity>(relaxed = true)
+    private val clipboard = FakeSecretClipboard()
+    private val clock = FakeBrowserClock(elapsed = { testDispatcher.scheduler.currentTime })
+    private var unlockCalls = 0
+    private var unlockAnswer: suspend (PassEntry) -> DecryptedEntry = { error("the test did not set an unlock answer") }
+    private val unlocker =
+        EntryUnlocker { entry ->
+            unlockCalls++
+            unlockAnswer(entry)
+        }
 
     private val fakeEntry =
         PassEntry(
@@ -88,7 +83,7 @@ class EntryDetailViewModelTest {
         val otp =
             com.zangetsu101.pass.otp
                 .parseOtp("otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
-        coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials.copy(otp = otp))
+        unlockAnswer = { DecryptedEntry(fakeCredentials.copy(otp = otp)) }
     }
 
     @Test
@@ -105,13 +100,6 @@ class EntryDetailViewModelTest {
         coEvery { mockGitSync.lastCommitForFile(any()) } returns null
         every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(45)
         every { mockSessionOperations.sessionState } returns MutableStateFlow(SessionState.Active)
-        mockkStatic(SystemClock::class)
-        every { SystemClock.elapsedRealtime() } answers { testDispatcher.scheduler.currentTime }
-        mockkStatic(ClipData::class)
-        every { ClipData.newPlainText(any(), any()) } returns mockk(relaxed = true)
-        mockkObject(ClipboardClearReceiver.Companion)
-        every { ClipboardClearReceiver.cancel(any()) } just Runs
-        every { ClipboardClearReceiver.schedule(any(), any()) } just Runs
     }
 
     @Test
@@ -119,15 +107,13 @@ class EntryDetailViewModelTest {
         runTest {
             givenOtpEntry()
             every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(12)
-            val clipboard = mockk<ClipboardManager>(relaxed = true)
-            every { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) } returns clipboard
+            // RFC 6238 gives 94287082 for this secret at 59 seconds. The entry uses 6 digits.
+            clock.epochSeconds = 59
             val vm = createViewModel()
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
             vm.copyOtp()
-            verify { ClipData.newPlainText("otp", match { it.toString().matches(Regex("[0-9]{6}")) }) }
-            verify { clipboard.setPrimaryClip(any()) }
-            verify { ClipboardClearReceiver.schedule(mockContext, 12000L) }
+            assertEquals(listOf(SecretCopy("otp", "287082", 12000L)), clipboard.copies)
             assertEquals(Copied.OtpCode, (vm.state.value.unlockState as UnlockState.Decrypted).copied)
             advanceTimeBy(1501)
             runCurrent()
@@ -136,7 +122,7 @@ class EntryDetailViewModelTest {
             runCurrent()
             assertTrue(vm.state.value.unlockState is UnlockState.Idle)
             vm.copyOtp()
-            verify(exactly = 1) { clipboard.setPrimaryClip(any()) }
+            assertEquals(1, clipboard.copies.size)
         }
 
     @Test
@@ -145,12 +131,12 @@ class EntryDetailViewModelTest {
             val session = MutableStateFlow<SessionState>(SessionState.Active)
             every { mockSessionOperations.sessionState } returns session
             val original = DecryptedEntry(fakeCredentials, RawEntry("old password", byteArrayOf(1)))
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns original
+            unlockAnswer = { original }
             val vm = createViewModel()
 
             vm.requestDelete()
             assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
             vm.requestDelete()
             assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
@@ -170,7 +156,7 @@ class EntryDetailViewModelTest {
             every { mockSessionOperations.sessionState } returns session
             val rawEntry = RawEntry("old password\nnotes", byteArrayOf(1, 2, 3))
             val original = DecryptedEntry(fakeCredentials, rawEntry)
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns original
+            unlockAnswer = { original }
             val saved = fakeCredentials.copy(secret = "newpassword".toCharArray(), notes = "notes")
             val commit = FileCommitInfo("abc1234", Instant.EPOCH)
             coEvery {
@@ -187,7 +173,7 @@ class EntryDetailViewModelTest {
                 SavedEntry(DecryptedEntry(saved, RawEntry("newpassword\nnotes", byteArrayOf(4))), commit)
             val vm = createViewModel()
 
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
             vm.startEditing()
@@ -213,11 +199,11 @@ class EntryDetailViewModelTest {
     fun `a regenerate in the editor saves with the generated source until the user types`() =
         runTest {
             val rawEntry = RawEntry("old password\nnotes", byteArrayOf(1))
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials, rawEntry)
+            unlockAnswer = { DecryptedEntry(fakeCredentials, rawEntry) }
             val saved = SavedEntry(DecryptedEntry(fakeCredentials, rawEntry), FileCommitInfo("abc1234", Instant.EPOCH))
             coEvery { mockWriter.save(fakeEntry, any(), any(), "notes", any()) } returns saved
             val vm = createViewModel()
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
             vm.startEditing()
 
@@ -249,9 +235,9 @@ class EntryDetailViewModelTest {
     fun `the editor requires a password when the original login has one`() =
         runTest {
             val rawEntry = RawEntry("password", byteArrayOf())
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials, rawEntry)
+            unlockAnswer = { DecryptedEntry(fakeCredentials, rawEntry) }
             val vm = createViewModel()
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
             vm.startEditing()
             assertFalse(
@@ -277,7 +263,7 @@ class EntryDetailViewModelTest {
             every { mockSessionOperations.sessionState } returns session
             val rawEntry = RawEntry("otpauth://invalid", byteArrayOf())
             val original = fakeCredentials.copy(secret = charArrayOf(), notes = "")
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(original, rawEntry)
+            unlockAnswer = { DecryptedEntry(original, rawEntry) }
             val saved = original.copy(notes = "new notes")
             coEvery { mockWriter.save(fakeEntry, any(), "", "new notes", PasswordSource.Given) } returns
                 SavedEntry(
@@ -285,7 +271,7 @@ class EntryDetailViewModelTest {
                     FileCommitInfo("abc1234", Instant.EPOCH),
                 )
             val vm = createViewModel()
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
             vm.startEditing()
             vm.updateEditorNotes("new notes")
@@ -310,9 +296,6 @@ class EntryDetailViewModelTest {
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
-        unmockkStatic(SystemClock::class)
-        unmockkStatic(ClipData::class)
-        unmockkObject(ClipboardClearReceiver.Companion)
     }
 
     private val cardEntry = PassEntry("cards/visa.gpg", null, "visa", File("cards/visa.gpg"), isCard = true)
@@ -320,11 +303,11 @@ class EntryDetailViewModelTest {
     private fun TestScope.editCard(plaintext: String): EntryDetailViewModel {
         val rawEntry = RawEntry(plaintext, byteArrayOf(1))
         val decrypted = DecryptedEntry(fakeCredentials, rawEntry)
-        coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns decrypted
+        unlockAnswer = { decrypted }
         coEvery { mockWriter.save(any(), any(), any(), any(), any()) } returns
             SavedEntry(decrypted, FileCommitInfo("abc1234", Instant.EPOCH))
         val vm = createViewModel(cardEntry)
-        vm.authenticate(mockActivity)
+        vm.authenticate(unlocker)
         runCurrent()
         vm.startEditing()
         return vm
@@ -390,23 +373,21 @@ class EntryDetailViewModelTest {
     @Test
     fun `a copied card number has the card number label`() =
         runTest {
-            every { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) } returns mockk<ClipboardManager>(relaxed = true)
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns
-                DecryptedEntry(fakeCredentials.copy(secret = "4111111111111111".toCharArray()))
+            unlockAnswer = { DecryptedEntry(fakeCredentials.copy(secret = "4111111111111111".toCharArray())) }
             val vm = createViewModel(cardEntry)
-            vm.authenticate(mockActivity)
+            vm.authenticate(unlocker)
             runCurrent()
 
             vm.copySecret()
 
-            verify { ClipData.newPlainText("card number", "4111111111111111") }
+            assertEquals(listOf(SecretCopy("card number", "4111111111111111", 45_000L)), clipboard.copies)
         }
 
     private fun createViewModel(entry: PassEntry = fakeEntry) =
         EntryDetailViewModel(
             entry = entry,
-            context = mockContext,
-            decryption = mockDecryption,
+            clipboard = clipboard,
+            clock = clock,
             sessionOperations = mockSessionOperations,
             gitSync = mockGitSync,
             appPreferences = mockAppPreferences,
@@ -417,11 +398,11 @@ class EntryDetailViewModelTest {
     fun `stale collected details are rejected at expiry and after synchronous lock`() =
         runTest(testDispatcher) {
             var elapsed = 0L
-            every { SystemClock.elapsedRealtime() } answers { elapsed }
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            clock.elapsed = { elapsed }
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             assertFalse(viewModel.hasUnexpiredDetails())
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             val collected = viewModel.state.value
             elapsed = 59_999L
@@ -435,7 +416,7 @@ class EntryDetailViewModelTest {
             assertFalse(viewModel.hasUnexpiredDetails())
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
 
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             assertTrue(viewModel.hasUnexpiredDetails())
             viewModel.lock()
@@ -446,84 +427,84 @@ class EntryDetailViewModelTest {
     @Test
     fun `configuration recreation preserves details and original deadline`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             viewModel.toggleReveal()
             advanceTimeBy(50_000)
             viewModel.onScreenDisposed(changingConfigurations = true)
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertTrue((viewModel.state.value.unlockState as UnlockState.Decrypted).secretRevealed)
             advanceTimeBy(10_000)
             runCurrent()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            coVerify(exactly = 1) { mockDecryption.decryptForEntryDetail(any(), any()) }
+            assertEquals(1, unlockCalls)
         }
 
     @Test
     fun `recreation after original deadline stays locked until explicit decrypt`() =
         runTest(testDispatcher) {
             var elapsed = 0L
-            every { SystemClock.elapsedRealtime() } answers { elapsed }
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            clock.elapsed = { elapsed }
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             viewModel.onScreenDisposed(changingConfigurations = true)
             elapsed = 65_000L
             viewModel.refreshLock()
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            coVerify(exactly = 1) { mockDecryption.decryptForEntryDetail(any(), any()) }
+            assertEquals(1, unlockCalls)
 
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             assertTrue(viewModel.state.value.unlockState is UnlockState.Decrypted)
-            coVerify(exactly = 2) { mockDecryption.decryptForEntryDetail(any(), any()) }
+            assertEquals(2, unlockCalls)
         }
 
     @Test
     fun `navigation disposal still locks immediately without automatic reauthentication`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             viewModel.onScreenDisposed(changingConfigurations = false)
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            coVerify(exactly = 1) { mockDecryption.decryptForEntryDetail(any(), any()) }
+            assertEquals(1, unlockCalls)
         }
 
     @Test
     fun `recreation during decryption keeps the original operation`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } coAnswers {
+            unlockAnswer = {
                 delay(1_000)
                 DecryptedEntry(fakeCredentials)
             }
             val viewModel = createViewModel()
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             runCurrent()
             viewModel.onScreenDisposed(changingConfigurations = true)
-            viewModel.onScreenEntered(mockActivity)
+            viewModel.onScreenEntered(unlocker)
             advanceTimeBy(1_000)
             runCurrent()
             assertTrue(viewModel.state.value.unlockState is UnlockState.Decrypted)
-            coVerify(exactly = 1) { mockDecryption.decryptForEntryDetail(any(), any()) }
+            assertEquals(1, unlockCalls)
         }
 
     @Test
     fun `entry locks sixty seconds after decryption without ending session`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             advanceTimeBy(59_999)
             assertTrue(viewModel.state.value.unlockState is UnlockState.Decrypted)
@@ -536,10 +517,9 @@ class EntryDetailViewModelTest {
     @Test
     fun `reveal and copy never extend the original deadline`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
-            every { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) } returns mockk<ClipboardManager>(relaxed = true)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             advanceTimeBy(50_000)
             viewModel.toggleReveal()
@@ -553,10 +533,10 @@ class EntryDetailViewModelTest {
     fun `return before deadline retains details but return after sleep locks synchronously`() =
         runTest(testDispatcher) {
             var elapsed = 0L
-            every { SystemClock.elapsedRealtime() } answers { elapsed }
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            clock.elapsed = { elapsed }
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             elapsed = 50_000L
             viewModel.refreshLock()
@@ -569,28 +549,28 @@ class EntryDetailViewModelTest {
     @Test
     fun `expired details cannot be revealed or copied before timer resumes`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
-            every { SystemClock.elapsedRealtime() } returns 60_000L
+            clock.elapsed = { 60_000L }
             viewModel.copySecret()
             viewModel.toggleReveal()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            verify(exactly = 0) { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) }
+            assertTrue(clipboard.copies.isEmpty())
         }
 
     @Test
     fun `navigation locks immediately and a subsequent decrypt gets a new deadline`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             advanceTimeBy(10_000)
             viewModel.lock()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             advanceTimeBy(50_000)
             runCurrent()
@@ -603,14 +583,14 @@ class EntryDetailViewModelTest {
     @Test
     fun `navigation during decryption cannot repopulate details`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } coAnswers {
+            unlockAnswer = {
                 withContext(NonCancellable) {
                     delay(1_000)
                     DecryptedEntry(fakeCredentials)
                 }
             }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             viewModel.lock()
             advanceTimeBy(1_000)
@@ -621,12 +601,12 @@ class EntryDetailViewModelTest {
     @Test
     fun `deadline starts on successful decryption not authentication start`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } coAnswers {
+            unlockAnswer = {
                 delay(10_000)
                 DecryptedEntry(fakeCredentials)
             }
             val viewModel = createViewModel()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             advanceTimeBy(10_000)
             runCurrent()
@@ -677,29 +657,29 @@ class EntryDetailViewModelTest {
     @Test
     fun `authenticate when unlockState is Decrypting is no-op`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
 
             // First call sets Decrypting; coroutine body not yet run (StandardTestDispatcher)
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             assertEquals(UnlockState.Decrypting, viewModel.state.value.unlockState)
 
             // Second call — guard triggers, no-op
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
-            coVerify(exactly = 1) { mockDecryption.decryptForEntryDetail(any(), any()) }
+            assertEquals(1, unlockCalls)
         }
 
     @Test
     fun `authenticate success sets unlockState to Decrypted`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
 
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             assertEquals(UnlockState.Decrypted(fakeCredentials), viewModel.state.value.unlockState)
@@ -708,11 +688,11 @@ class EntryDetailViewModelTest {
     @Test
     fun `authenticate BiometricAuthException resets unlockState to Idle`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } throws BiometricAuthException("cancelled")
+            unlockAnswer = { throw BiometricAuthException("cancelled") }
             val viewModel = createViewModel()
             runCurrent()
 
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
@@ -721,11 +701,11 @@ class EntryDetailViewModelTest {
     @Test
     fun `authenticate SessionError NoActiveSession sets unlockState to Failed with session message`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } throws SessionError.NoActiveSession()
+            unlockAnswer = { throw SessionError.NoActiveSession() }
             val viewModel = createViewModel()
             runCurrent()
 
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             assertEquals(
@@ -737,11 +717,11 @@ class EntryDetailViewModelTest {
     @Test
     fun `authenticate DecryptionError sets unlockState to Failed with error message`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } throws DecryptionError("Bad key")
+            unlockAnswer = { throw DecryptionError("Bad key") }
             val viewModel = createViewModel()
             runCurrent()
 
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             assertEquals(UnlockState.Failed("Bad key"), viewModel.state.value.unlockState)
@@ -750,10 +730,10 @@ class EntryDetailViewModelTest {
     @Test
     fun `toggleReveal when Decrypted toggles secretRevealed`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             assertFalse((viewModel.state.value.unlockState as UnlockState.Decrypted).secretRevealed)
@@ -770,13 +750,11 @@ class EntryDetailViewModelTest {
         runTest(testDispatcher) {
             val timeoutSeconds = 90
             every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(timeoutSeconds)
-            val mockClipboard = mockk<ClipboardManager>(relaxed = true)
-            every { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) } returns mockClipboard
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
 
             val viewModel = createViewModel()
             runCurrent()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             viewModel.copySecret()
@@ -787,29 +765,27 @@ class EntryDetailViewModelTest {
             runCurrent()
 
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            verify(exactly = 1) { ClipboardClearReceiver.schedule(mockContext, 90_000L) }
-            verify(exactly = 1) { ClipboardClearReceiver.cancel(mockContext) }
+            assertEquals(listOf(SecretCopy("password", "p4ssw0rd", 90_000L)), clipboard.copies)
         }
 
     @Test
     fun `a field copy is sensitive and takes the copied mark`() =
         runTest(testDispatcher) {
             every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(12)
-            val clipboard = mockk<ClipboardManager>(relaxed = true)
-            every { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) } returns clipboard
             val credentials = fakeCredentials.copy(notes = "note\nusername: alice\npin: 4821")
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(credentials)
+            unlockAnswer = { DecryptedEntry(credentials) }
             val viewModel = createViewModel()
             runCurrent()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
             viewModel.copySecret()
 
             viewModel.copyField(1)
 
-            verify { ClipData.newPlainText("pin", "4821") }
-            verify(exactly = 2) { clipboard.setPrimaryClip(any()) }
-            verify { ClipboardClearReceiver.schedule(mockContext, 12_000L) }
+            assertEquals(
+                listOf(SecretCopy("password", "p4ssw0rd", 12_000L), SecretCopy("pin", "4821", 12_000L)),
+                clipboard.copies,
+            )
             assertEquals(Copied.Field(1), (viewModel.state.value.unlockState as UnlockState.Decrypted).copied)
 
             viewModel.copySecret()
@@ -825,10 +801,9 @@ class EntryDetailViewModelTest {
     fun `the end of the OTP hint keeps a later copied mark`() =
         runTest(testDispatcher) {
             givenOtpEntry()
-            every { mockContext.getSystemService(Context.CLIPBOARD_SERVICE) } returns mockk<ClipboardManager>(relaxed = true)
             val viewModel = createViewModel()
             runCurrent()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             viewModel.copyOtp()
@@ -843,10 +818,10 @@ class EntryDetailViewModelTest {
     fun `a tap on a secret field shows its value and a second tap blurs it again`() =
         runTest(testDispatcher) {
             val credentials = fakeCredentials.copy(notes = "username: alice\npin: 4821\ncvv: 123")
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(credentials)
+            unlockAnswer = { DecryptedEntry(credentials) }
             val viewModel = createViewModel()
             runCurrent()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             viewModel.toggleFieldReveal(1)
@@ -860,10 +835,10 @@ class EntryDetailViewModelTest {
     @Test
     fun `the decrypted state splits the notes into fields and lines`() =
         runTest(testDispatcher) {
-            coEvery { mockDecryption.decryptForEntryDetail(any(), any()) } returns DecryptedEntry(fakeCredentials)
+            unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
-            viewModel.authenticate(mockActivity)
+            viewModel.authenticate(unlocker)
             runCurrent()
 
             val notes = (viewModel.state.value.unlockState as UnlockState.Decrypted).notes

@@ -68,6 +68,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zangetsu101.pass.decryption.NoteField
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.PassEntry
+import com.zangetsu101.pass.passstore.groupCardNumber
+import com.zangetsu101.pass.passstore.isCardDigits
+import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.ui.components.PassPrimaryButton
 import com.zangetsu101.pass.ui.components.PassScaffold
 import com.zangetsu101.pass.ui.components.PassSecondaryButton
@@ -90,6 +93,7 @@ fun EntryDetailScreen(
 ) {
     val state = viewModel.state.collectAsState().value
     val activity = LocalActivity.current as FragmentActivity
+    val unlocker = LocalEntryUnlocker.current
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var resumed by remember(viewModel, lifecycleOwner) { mutableStateOf(false) }
@@ -124,10 +128,10 @@ fun EntryDetailScreen(
     }
 
     val mode = state.mode
-    LaunchedEffect(viewModel, activity, sessionActive, mode is EntryDetailMode.ViewEntry, state.showingSavedEntry, deleting) {
+    LaunchedEffect(viewModel, unlocker, sessionActive, mode is EntryDetailMode.ViewEntry, state.showingSavedEntry, deleting) {
         if (deleting) return@LaunchedEffect
         if (sessionActive) {
-            viewModel.onScreenEntered(activity)
+            viewModel.onScreenEntered(unlocker)
         } else if (mode is EntryDetailMode.ViewEntry && !state.showingSavedEntry) {
             onSessionRequired()
         }
@@ -241,7 +245,7 @@ fun EntryDetailScreen(
 
             if (!deleting && resumed && unlockState is UnlockState.Idle) {
                 PassPrimaryButton(
-                    onClick = { viewModel.authenticate(activity) },
+                    onClick = { viewModel.authenticate(unlocker) },
                     label = "decrypt",
                     modifier =
                         Modifier

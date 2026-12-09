@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -21,6 +22,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.zangetsu101.pass.browser.EntryUnlocker
+import com.zangetsu101.pass.browser.LocalEntryUnlocker
+import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.navigation.PassAndroidNavHost
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.preferences.AppPreferences
@@ -34,6 +38,8 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
     @Inject lateinit var appPreferences: AppPreferences
+
+    @Inject lateinit var decryption: Decryption
 
     @Inject lateinit var entryWriter: EntryWriter
 
@@ -58,22 +64,25 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         val systemBars = WindowCompat.getInsetsController(window, window.decorView)
         val defaultDarkStatusBarIcons = systemBars.isAppearanceLightStatusBars
+        val unlocker = EntryUnlocker { entry -> decryption.decryptForEntryDetail(entry, this@MainActivity) }
         setContent {
-            PassTheme {
-                val snackbar = remember { SnackbarHostState() }
-                LaunchedEffect(entryWriter) {
-                    entryWriter.pushFailures.collect {
-                        snackbar.showSnackbar("saved locally · push failed")
+            CompositionLocalProvider(LocalEntryUnlocker provides unlocker) {
+                PassTheme {
+                    val snackbar = remember { SnackbarHostState() }
+                    LaunchedEffect(entryWriter) {
+                        entryWriter.pushFailures.collect {
+                            snackbar.showSnackbar("saved locally · push failed")
+                        }
                     }
-                }
-                Box(Modifier.fillMaxSize()) {
-                    PassAndroidNavHost(appPreferences) { useLightStatusBarIcons ->
-                        systemBars.isAppearanceLightStatusBars = !useLightStatusBarIcons && defaultDarkStatusBarIcons
+                    Box(Modifier.fillMaxSize()) {
+                        PassAndroidNavHost(appPreferences) { useLightStatusBarIcons ->
+                            systemBars.isAppearanceLightStatusBars = !useLightStatusBarIcons && defaultDarkStatusBarIcons
+                        }
+                        SnackbarHost(
+                            hostState = snackbar,
+                            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
+                        )
                     }
-                    SnackbarHost(
-                        hostState = snackbar,
-                        modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
-                    )
                 }
             }
         }

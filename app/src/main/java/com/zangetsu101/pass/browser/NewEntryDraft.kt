@@ -3,7 +3,9 @@ package com.zangetsu101.pass.browser
 
 import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.PasswordSource
+import com.zangetsu101.pass.passstore.cardNumberDigits
 import com.zangetsu101.pass.passstore.parseCardNotes
 
 internal sealed interface NewEntryOrigin {

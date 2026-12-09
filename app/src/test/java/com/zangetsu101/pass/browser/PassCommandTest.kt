@@ -4,6 +4,7 @@ package com.zangetsu101.pass.browser
 import com.zangetsu101.pass.generator.CharacterSet
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.generator.SAFE_SYMBOLS
+import com.zangetsu101.pass.passstore.EntryType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 

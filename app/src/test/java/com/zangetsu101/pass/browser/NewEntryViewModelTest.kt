@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
+import com.zangetsu101.pass.passstore.InsertPathCheck
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.passstore.PasswordSource
@@ -20,11 +19,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.mockkStatic
-import io.mockk.unmockkObject
-import io.mockk.unmockkStatic
-import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,12 +41,10 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class NewEntryViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
-    private val context = mockk<Context>(relaxed = true)
-    private val clipboard = mockk<ClipboardManager>(relaxed = true)
+    private val clipboard = FakeSecretClipboard()
     private val writer = mockk<EntryWriter>()
     private val preferences = mockk<AppPreferences>()
     private val path = EntryPath("dev/github.com")
-    private val checker = mockk<EntryPathChecker>()
     private val index = MutableStateFlow(emptyList<PassEntry>())
     private val passStore = mockk<PassStore>(relaxed = true)
 
@@ -63,15 +55,10 @@ class NewEntryViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         every { preferences.clipboardTimeoutSeconds } returns flowOf(30)
-        every { context.getSystemService(Context.CLIPBOARD_SERVICE) } returns clipboard
-        mockkStatic(ClipData::class)
-        every { ClipData.newPlainText(any(), any()) } returns mockk(relaxed = true)
-        mockkObject(ClipboardClearReceiver.Companion)
-        every { ClipboardClearReceiver.cancel(any()) } just Runs
-        every { ClipboardClearReceiver.schedule(any(), any()) } just Runs
         coEvery { writer.insert(any(), any(), any(), any(), any()) } just Runs
         every { passStore.index } returns index
-        coEvery { checker.check(any()) } coAnswers { checks.getOrPut(firstArg<EntryPath>().value) { CompletableDeferred() }.await() }
+        coEvery { writer.checkInsertPath(any()) } coAnswers
+            { checks.getOrPut(firstArg<EntryPath>().value) { CompletableDeferred() }.await() }
     }
 
     private fun MockKMatcherScope.at(value: String) = match<EntryPath> { it.value == value }
@@ -106,14 +93,12 @@ class NewEntryViewModelTest {
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
-        unmockkStatic(ClipData::class)
-        unmockkObject(ClipboardClearReceiver.Companion)
     }
 
     private fun createViewModel(
         initialPath: String = "",
         savedState: SavedStateHandle = SavedStateHandle(),
-    ) = NewEntryViewModel(initialPath, savedState, context, writer, checker, passStore, preferences, NewEntryOrigin.Browser)
+    ) = NewEntryViewModel(initialPath, savedState, clipboard, writer, passStore, preferences, NewEntryOrigin.Browser)
 
     @Test
     fun `the last result stays while the check of a new path runs`() =
@@ -214,7 +199,7 @@ class NewEntryViewModelTest {
 
             assertEquals("entry changed on disk", vm.error)
             assertCheck(vm.pathCheck.value, "dev/github.com", InsertPathCheck.Available, pending = true)
-            coVerify(exactly = 2) { checker.check(at("dev/github.com")) }
+            coVerify(exactly = 2) { writer.checkInsertPath(at("dev/github.com")) }
         }
 
     @Test
@@ -226,7 +211,7 @@ class NewEntryViewModelTest {
             runCurrent()
 
             assertCheck(vm.pathCheck.value, checkedPath = null, result = null, pending = false)
-            coVerify(exactly = 0) { checker.check(at("email//gmail")) }
+            coVerify(exactly = 0) { writer.checkInsertPath(at("email//gmail")) }
         }
 
     @Test
@@ -263,8 +248,7 @@ class NewEntryViewModelTest {
             runCurrent()
 
             coVerify { writer.insert(at(path.value), null, password, "", PasswordSource.Generated) }
-            verify { ClipData.newPlainText("password", password) }
-            verify { ClipboardClearReceiver.schedule(context, 30_000L) }
+            assertEquals(listOf(SecretCopy("password", password, 30_000L)), clipboard.copies)
             assertEquals("dev/github.com", vm.savedPath)
         }
 
@@ -279,7 +263,7 @@ class NewEntryViewModelTest {
             runCurrent()
 
             coVerify { writer.insert(at(path.value), null, "myownpassword", "", PasswordSource.Given) }
-            verify(exactly = 0) { clipboard.setPrimaryClip(any()) }
+            assertTrue(clipboard.copies.isEmpty())
         }
 
     @Test
@@ -299,7 +283,7 @@ class NewEntryViewModelTest {
             runCurrent()
 
             coVerify { writer.insert(at(card.value), null, "4111111111111111", "", PasswordSource.Given) }
-            verify(exactly = 0) { clipboard.setPrimaryClip(any()) }
+            assertTrue(clipboard.copies.isEmpty())
             assertEquals("", vm.draft.cardNumber)
         }
 

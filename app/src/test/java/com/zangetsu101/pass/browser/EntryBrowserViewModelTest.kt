@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser
 
-import android.content.Context
 import com.zangetsu101.pass.gitsync.GitSync
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.gitsync.SyncResult
@@ -40,7 +39,6 @@ class EntryBrowserViewModelTest {
     private val passStore = mockk<PassStore>()
     private val gitSync = mockk<GitSync>()
     private val appPreferences = mockk<AppPreferences>()
-    private val context = mockk<Context>(relaxed = true)
 
     private val fakeEntry =
         PassEntry(
@@ -69,7 +67,6 @@ class EntryBrowserViewModelTest {
 
     private fun createViewModel() =
         EntryBrowserViewModel(
-            context = context,
             passStore = passStore,
             gitSync = gitSync,
             appPreferences = appPreferences,

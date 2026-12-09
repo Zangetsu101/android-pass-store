@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.zangetsu101.pass.browser
+package com.zangetsu101.pass.passstore
 
 private const val MAX_DIGITS = 19
 

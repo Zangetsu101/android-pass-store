@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser
 
-import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,14 +12,15 @@ import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
+import com.zangetsu101.pass.passstore.InsertPathCheck
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,9 +42,8 @@ internal class NewEntryViewModel
     constructor(
         @Assisted initialPath: String,
         savedState: SavedStateHandle,
-        @ApplicationContext private val context: Context,
+        private val clipboard: SecretClipboard,
         private val writer: EntryWriter,
-        private val pathChecker: EntryPathChecker,
         passStore: PassStore,
         private val preferences: AppPreferences,
         @Assisted origin: NewEntryOrigin,
@@ -80,7 +79,7 @@ internal class NewEntryViewModel
                         emit { PathCheck() }
                     } else {
                         emit { last -> last.copy(pending = true) }
-                        val result = pathChecker.check(path)
+                        val result = writer.checkInsertPath(path)
                         emit { PathCheck(CheckedPath(path, result)) }
                     }
                 }.scan(PathCheck()) { last, update -> update(last) }
@@ -154,7 +153,7 @@ internal class NewEntryViewModel
             if (value.isEmpty()) return
             viewModelScope.launch {
                 val timeout = preferences.clipboardTimeoutSeconds.first() * 1000L
-                copySecretToClipboard(context, "password", value, timeout)
+                clipboard.copy("password", value, timeout)
             }
         }
 

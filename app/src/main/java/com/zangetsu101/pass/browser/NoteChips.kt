@@ -3,6 +3,7 @@ package com.zangetsu101.pass.browser
 
 import com.zangetsu101.pass.decryption.noteKey
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.EntryType
 
 /** A chip above the notes editor that adds a `key: ` line. It is [used] when the notes have that key. */
 internal data class NoteChip(

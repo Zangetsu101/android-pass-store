@@ -5,6 +5,7 @@ import com.zangetsu101.pass.generator.CharacterSet
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.PasswordSource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

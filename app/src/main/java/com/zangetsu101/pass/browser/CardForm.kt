@@ -35,6 +35,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.zangetsu101.pass.passstore.EntryType
+import com.zangetsu101.pass.passstore.cardChecksumFails
+import com.zangetsu101.pass.passstore.cardNumberStatus
+import com.zangetsu101.pass.passstore.groupCardNumber
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType

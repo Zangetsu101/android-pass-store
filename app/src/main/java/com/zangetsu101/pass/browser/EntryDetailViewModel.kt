@@ -1,14 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser
 
-import android.content.Context
-import android.os.SystemClock
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.DecryptedEntry
-import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.decryption.DecryptionError
 import com.zangetsu101.pass.decryption.EditableEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
@@ -27,15 +23,17 @@ import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.EntrySaveError
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
+import com.zangetsu101.pass.passstore.cardNumberDigits
+import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -166,10 +164,10 @@ data class EntryEditorState internal constructor(
 @HiltViewModel(assistedFactory = EntryDetailViewModel.Factory::class)
 class EntryDetailViewModel
     @AssistedInject
-    constructor(
+    internal constructor(
         @Assisted private val entry: PassEntry,
-        @ApplicationContext private val context: Context,
-        private val decryption: Decryption,
+        private val clipboard: SecretClipboard,
+        private val clock: BrowserClock,
         private val sessionOperations: SessionOperations,
         private val gitSync: GitSync,
         private val appPreferences: AppPreferences,
@@ -195,11 +193,11 @@ class EntryDetailViewModel
         private var lockDeadline: Long? = null
         private var initialAuthenticationStarted = false
 
-        fun onScreenEntered(activity: FragmentActivity) {
+        internal fun onScreenEntered(unlocker: EntryUnlocker) {
             refreshLock()
             if (initialAuthenticationStarted) return
             initialAuthenticationStarted = true
-            authenticate(activity)
+            authenticate(unlocker)
         }
 
         fun onScreenDisposed(changingConfigurations: Boolean) {
@@ -224,12 +222,12 @@ class EntryDetailViewModel
         // Read-only guard for collected snapshots; never refresh or extend the deadline here.
         fun hasUnexpiredDetails(): Boolean {
             val deadline = lockDeadline ?: return false
-            return SystemClock.elapsedRealtime() < deadline
+            return clock.elapsedRealtimeMillis() < deadline
         }
 
         fun refreshLock() {
             val deadline = lockDeadline ?: return
-            if (SystemClock.elapsedRealtime() >= deadline) lock()
+            if (clock.elapsedRealtimeMillis() >= deadline) lock()
         }
 
         init {
@@ -259,14 +257,14 @@ class EntryDetailViewModel
             }
         }
 
-        fun authenticate(activity: FragmentActivity) {
+        internal fun authenticate(unlocker: EntryUnlocker) {
             if (_state.value.unlockState !is UnlockState.Idle) return
             val entry = _state.value.entry
             _state.update { it.copy(unlockState = UnlockState.Decrypting) }
             decryptJob =
                 viewModelScope.launch {
                     try {
-                        val decrypted = decryption.decryptForEntryDetail(entry, activity)
+                        val decrypted = unlocker.unlock(entry)
                         coroutineContext.ensureActive()
                         showCredentials(decrypted)
                     } catch (e: CancellationException) {
@@ -428,7 +426,7 @@ class EntryDetailViewModel
             }
             autoLockJob?.cancel()
             rawEntry = if (savedAfterTimeout) null else decrypted.rawEntry
-            lockDeadline = SystemClock.elapsedRealtime() + 60_000L
+            lockDeadline = clock.elapsedRealtimeMillis() + 60_000L
             _state.update {
                 it.copy(
                     unlockState = UnlockState.Decrypted(decrypted.credentials, canEdit = rawEntry != null),
@@ -477,7 +475,7 @@ class EntryDetailViewModel
             refreshLock()
             val current = _state.value.unlockState as? UnlockState.Decrypted ?: return
             val otp = current.credentials.otp as? Otp.Totp ?: return
-            copyToClipboard("otp", otp.code(System.currentTimeMillis() / 1000))
+            copyToClipboard("otp", otp.code(clock.epochSeconds()))
             _state.update { it.copy(unlockState = current.copy(copied = Copied.OtpCode)) }
             otpHintJob?.cancel()
             otpHintJob =
@@ -496,7 +494,7 @@ class EntryDetailViewModel
             value: String,
         ) {
             val timeoutMillis = _state.value.clipboardTimeoutSeconds * 1000L
-            copySecretToClipboard(context, label, value, timeoutMillis)
+            clipboard.copy(label, value, timeoutMillis)
             clipClearJob?.cancel()
             clipClearJob =
                 viewModelScope.launch {

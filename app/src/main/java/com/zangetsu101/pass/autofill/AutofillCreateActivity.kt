@@ -9,11 +9,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.lifecycleScope
-import com.zangetsu101.pass.browser.EntryType
 import com.zangetsu101.pass.browser.NewEntryOrigin
 import com.zangetsu101.pass.browser.NewEntryScreen
 import com.zangetsu101.pass.browser.NewEntryViewModel
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.ui.theme.PassTheme
 import dagger.hilt.android.AndroidEntryPoint

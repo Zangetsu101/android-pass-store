@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.passstore
 
+import android.content.Context
 import android.util.Log
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
@@ -12,13 +13,17 @@ import com.zangetsu101.pass.gitsync.EncryptedEdit
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.gitsync.GitSync
 import com.zangetsu101.pass.gitsync.caseConflictMessage
+import com.zangetsu101.pass.gitsync.repositoryDirectory
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,6 +32,7 @@ import javax.inject.Singleton
 class EntryWriter
     @Inject
     constructor(
+        @ApplicationContext private val context: Context,
         private val gitSync: GitSync,
         private val passStore: PassStore,
         private val keyStore: GpgKeyStore,
@@ -60,7 +66,19 @@ class EntryWriter
                 SavedEntry(DecryptedEntry(parseCredentials(plaintext, entry.username), rawEntry), commit)
             }.await()
 
-        internal fun checkInsertPath(
+        internal suspend fun checkInsertPath(path: EntryPath): InsertPathCheck =
+            withContext(Dispatchers.IO) {
+                try {
+                    val digest = existingDigest(context.repositoryDirectory().canonicalFile, path)
+                    if (digest == null) InsertPathCheck.Available else InsertPathCheck.Existing(digest)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    InsertPathCheck.Unavailable(if (failure is EntrySaveError) failure.message else "couldn't check the entry path")
+                }
+            }
+
+        private fun existingDigest(
             root: File,
             path: EntryPath,
         ): ByteArray? {
@@ -141,6 +159,18 @@ internal class SavedEntry(
     val entry: DecryptedEntry,
     val commit: FileCommitInfo,
 )
+
+internal sealed interface InsertPathCheck {
+    data object Available : InsertPathCheck
+
+    class Existing(
+        val digest: ByteArray,
+    ) : InsertPathCheck
+
+    class Unavailable(
+        val message: String,
+    ) : InsertPathCheck
+}
 
 internal class EntrySaveError(
     override val message: String,

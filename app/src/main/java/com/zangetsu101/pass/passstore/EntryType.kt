@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.zangetsu101.pass.browser
-
-import com.zangetsu101.pass.passstore.PassEntry
+package com.zangetsu101.pass.passstore
 
 /** The type of an entry. The file never stores it: a Card Entry is an entry in a Card Folder. */
 internal enum class EntryType(
