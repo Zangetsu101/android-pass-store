@@ -9,7 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.lifecycleScope
-import com.zangetsu101.pass.browser.NewEntryOrigin
+import com.zangetsu101.pass.browser.CreateEntryPolicy
 import com.zangetsu101.pass.browser.NewEntryScreen
 import com.zangetsu101.pass.browser.NewEntryViewModel
 import com.zangetsu101.pass.passstore.EntryPath
@@ -38,11 +38,12 @@ class AutofillCreateActivity : AutofillBaseActivity() {
         }
 
         val initialPath = intent.getStringExtra(EXTRA_INITIAL_PATH).orEmpty()
-        val origin =
-            NewEntryOrigin.Autofill(
-                type,
-                requiresSecurityCode = cardFields.numberId == null && cardFields.cvvId != null,
-            )
+        val policy =
+            if (type == EntryType.Card) {
+                CreateEntryPolicy.autofillCard(requiresSecurityCode = cardFields.numberId == null && cardFields.cvvId != null)
+            } else {
+                CreateEntryPolicy.autofillLogin()
+            }
 
         fun fillEntry(filePath: String) {
             lifecycleScope.launch {
@@ -68,7 +69,7 @@ class AutofillCreateActivity : AutofillBaseActivity() {
             PassTheme {
                 val viewModel =
                     hiltViewModel<NewEntryViewModel, NewEntryViewModel.Factory>(
-                        creationCallback = { factory -> factory.create(initialPath, origin) },
+                        creationCallback = { factory -> factory.create(initialPath, policy) },
                     )
                 NewEntryScreen(
                     viewModel = viewModel,

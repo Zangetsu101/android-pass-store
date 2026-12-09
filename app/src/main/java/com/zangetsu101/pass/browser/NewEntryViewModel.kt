@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zangetsu101.pass.decryption.noteLineCount
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.gitsync.SyncError
@@ -15,6 +13,7 @@ import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.InsertPathCheck
+import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
@@ -24,13 +23,13 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.scan
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,33 +45,52 @@ internal class NewEntryViewModel
         private val writer: EntryWriter,
         passStore: PassStore,
         private val preferences: AppPreferences,
-        @Assisted origin: NewEntryOrigin,
+        @Assisted policy: CreateEntryPolicy,
     ) : ViewModel() {
         @AssistedFactory
         interface Factory {
             fun create(
                 initialPath: String,
-                origin: NewEntryOrigin,
+                policy: CreateEntryPolicy,
             ): NewEntryViewModel
         }
 
-        val entries = passStore.index
-        val folders = passStore.folders
         private val random = SecureRandom()
 
         /** The path is not a secret, so it goes into saved state and comes back after the process is killed (ADR 0002). */
         private val savedPathInput = savedState.getMutableStateFlow(PATH_INPUT_KEY, initialPath)
-        val pathInput: StateFlow<String> = savedPathInput.asStateFlow()
 
         /** A failed save can come from a change on disk, so each failure checks the path again. */
         private val recheckRequests = MutableStateFlow(0)
+
+        // The draft holds secrets, so it starts again from the restored path (ADR 0002).
+        private val mutableState =
+            MutableStateFlow(
+                NewEntryUiState(
+                    pathInput = savedPathInput.value,
+                    draft =
+                        NewEntryDraft(initialPath, PasswordDraft.generate(random), policy = policy)
+                            .updatePath(EntryPath(savedPathInput.value)),
+                    options = pathOptions(passStore.index.value, passStore.folders.value),
+                ),
+            )
+        val state: StateFlow<NewEntryUiState> = mutableState.asStateFlow()
+
+        init {
+            combine(passStore.index, passStore.folders, ::pathOptions)
+                .onEach { options -> mutableState.update { it.copy(options = options) } }
+                .launchIn(viewModelScope)
+            pathChecks(passStore)
+                .onEach { check -> mutableState.update { it.copy(pathCheck = check) } }
+                .launchIn(viewModelScope)
+        }
 
         /**
          * The check on disk of the current path. A new path or a change of the store cancels the check that runs.
          * Until the new check ends, the state keeps the last result and marks it pending.
          */
         @OptIn(ExperimentalCoroutinesApi::class)
-        val pathCheck: StateFlow<PathCheck> =
+        private fun pathChecks(passStore: PassStore) =
             combine(savedPathInput, passStore.index, recheckRequests) { value, _, _ -> EntryPath(value) }
                 .transformLatest<EntryPath, (PathCheck) -> PathCheck> { path ->
                     if (path.error != null) {
@@ -83,70 +101,34 @@ internal class NewEntryViewModel
                         emit { PathCheck(CheckedPath(path, result)) }
                     }
                 }.scan(PathCheck()) { last, update -> update(last) }
-                .stateIn(viewModelScope, SharingStarted.Eagerly, PathCheck())
 
-        // The draft holds secrets, so it starts again from the restored path (ADR 0002).
-        var draft by mutableStateOf(
-            NewEntryDraft(initialPath, PasswordDraft.generate(random), origin = origin).updatePath(EntryPath(savedPathInput.value)),
-        )
-            private set
-
-        var replacement by mutableStateOf<EntryReplacement?>(null)
-            private set
-
-        var saving by mutableStateOf(false)
-            private set
-        var error by mutableStateOf<String?>(null)
-            private set
-        var savedPath by mutableStateOf<String?>(null)
-            private set
-
-        fun selectType(value: EntryType) {
-            draft = draft.selectType(value)
-            error = null
+        private fun editDraft(update: (NewEntryDraft) -> NewEntryDraft) {
+            mutableState.update { it.copy(draft = update(it.draft), error = null) }
         }
+
+        fun selectType(value: EntryType) = editDraft { it.selectType(value) }
 
         fun updatePath(value: String) {
             savedPathInput.value = value
-            draft = draft.updatePath(EntryPath(value))
-            error = null
+            mutableState.update { it.copy(pathInput = value, draft = it.draft.updatePath(EntryPath(value)), error = null) }
         }
 
-        fun updateCardNumber(value: String) {
-            draft = draft.updateCardNumber(value)
-            error = null
-        }
+        fun updateCardNumber(value: String) = editDraft { it.updateCardNumber(value) }
 
-        fun updatePassword(value: String) {
-            draft = draft.updatePassword { it.type(value) }
-            error = null
-        }
+        fun updatePassword(value: String) = editDraft { draft -> draft.updatePassword { it.type(value) } }
 
-        fun regenerate() {
-            draft = draft.updatePassword { it.regenerate(random) }
-            error = null
-        }
+        fun regenerate() = editDraft { draft -> draft.updatePassword { it.regenerate(random) } }
 
-        fun updateGenerator(settings: GeneratorSettings) {
-            draft = draft.updatePassword { it.withSettings(settings, random) }
-            error = null
-        }
+        fun updateGenerator(settings: GeneratorSettings) = editDraft { draft -> draft.updatePassword { it.withSettings(settings, random) } }
 
-        fun toggleNotes() {
-            draft = draft.toggleNotes()
-        }
+        fun toggleNotes() = mutableState.update { it.copy(draft = it.draft.toggleNotes()) }
 
-        fun toggleCopyAfterSave() {
-            draft = draft.toggleCopyAfterSave()
-        }
+        fun toggleCopyAfterSave() = mutableState.update { it.copy(draft = it.draft.toggleCopyAfterSave()) }
 
-        fun updateNotes(value: String) {
-            draft = draft.updateNotes(value)
-            error = null
-        }
+        fun updateNotes(value: String) = editDraft { it.updateNotes(value) }
 
         fun copyPassword() {
-            copySecret(draft.passwordDraft.password)
+            copySecret(mutableState.value.draft.passwordDraft.password)
         }
 
         private fun copySecret(value: String) {
@@ -159,61 +141,115 @@ internal class NewEntryViewModel
 
         /** Saves to the current path. An existing entry waits for [replace]. Only a finished check of the current path can start a save. */
         fun save() {
-            val path = EntryPath(savedPathInput.value)
-            when (val result = pathCheck.value.resultFor(path)) {
-                is InsertPathCheck.Existing -> replacement = EntryReplacement(path, result.digest)
+            val current = mutableState.value
+            val path = current.path
+            when (val result = current.pathCheck.resultFor(path)) {
+                is InsertPathCheck.Existing -> mutableState.update { it.copy(replacement = EntryReplacement(path, result.digest)) }
                 InsertPathCheck.Available -> insert(path, expectedDigest = null)
                 is InsertPathCheck.Unavailable, null -> Unit
             }
         }
 
         fun replace() {
-            val request = replacement ?: return
-            replacement = null
+            val request = mutableState.value.replacement ?: return
+            cancelReplace()
             insert(request.path, request.digest)
         }
 
         fun cancelReplace() {
-            replacement = null
+            mutableState.update { it.copy(replacement = null) }
         }
 
         private fun insert(
             path: EntryPath,
             expectedDigest: ByteArray?,
         ) {
-            val current = draft
-            if (saving || savedPath != null || !current.canSave(path, exists = expectedDigest != null)) return
-            val plan = current.plan(path, exists = expectedDigest != null)
-            saving = true
-            error = null
+            val current = mutableState.value
+            val draft = current.draft
+            if (current.saving || current.savedPath != null || !draft.canSave(path, exists = expectedDigest != null)) return
+            val plan = draft.plan(path, exists = expectedDigest != null)
+            mutableState.update { it.copy(saving = true, error = null) }
             viewModelScope.launch {
                 try {
-                    writer.insert(path, expectedDigest, plan.secret, current.notes, plan.passwordSource)
-                    if (current.type == EntryType.Login && current.copyAfterSave) copySecret(plan.secret)
-                    draft = draft.cleared()
-                    savedPath = path.value
+                    writer.insert(path, expectedDigest, plan.secret, draft.notes, plan.passwordSource)
+                    if (draft.type == EntryType.Login && draft.copyAfterSave) copySecret(plan.secret)
+                    mutableState.update { it.copy(draft = it.draft.cleared(), savedPath = path.value) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    error =
+                    val message =
                         when (failure) {
                             is EntrySaveError, is SyncError.EditRejected -> failure.message
                             else -> "couldn't save entry"
                         }
+                    mutableState.update { it.copy(error = message) }
                     recheckRequests.update { it + 1 }
                 } finally {
-                    saving = false
+                    mutableState.update { it.copy(saving = false) }
                 }
             }
         }
     }
+
+private fun pathOptions(
+    entries: List<PassEntry>,
+    folders: Set<String>,
+) = EntryPathOptions(entries.map { it.path.removeSuffix(".gpg") }, folders)
+
+internal data class NewEntryUiState(
+    val pathInput: String,
+    val draft: NewEntryDraft,
+    val options: EntryPathOptions = EntryPathOptions(emptyList(), emptySet()),
+    val pathCheck: PathCheck = PathCheck(),
+    val replacement: EntryReplacement? = null,
+    val saving: Boolean = false,
+    val error: String? = null,
+    val savedPath: String? = null,
+) {
+    val path = EntryPath(pathInput)
+    val allowTypeSwitch get() = draft.policy.allowTypeSwitch
+
+    val pathExists =
+        when (pathCheck.resultFor(path)) {
+            is InsertPathCheck.Existing -> true
+            InsertPathCheck.Available -> false
+            else -> path in options
+        }
+
+    val pathHint by lazy { options.hint(path) }
+
+    val suggestions by lazy { options.suggestions(path).filter { it.folder || draft.policy.suggestExistingEntries } }
+
+    val pathError =
+        draft.pathError(path, pathExists)?.takeIf { path.value.isNotEmpty() }
+            ?: (pathCheck.lastResult as? InsertPathCheck.Unavailable)?.message
+
+    val cardFolderWarning get() = draft.cardFolderWarning(path)
+
+    val noteLineCount get() = noteLineCount(draft.notes)
+
+    val savePlan get() = draft.plan(path, pathExists)
+
+    val enabled = !saving && savedPath == null
+
+    val canSave =
+        enabled &&
+            (pathCheck.lastResult == InsertPathCheck.Available || pathCheck.lastResult is InsertPathCheck.Existing) &&
+            draft.canSave(path, pathExists)
+
+    val changed get() = draft.changed(pathInput)
+
+    val footerError get() = error ?: draft.notesError
+
+    override fun toString() = "NewEntryUiState"
+}
 
 /** The last check on disk of an entry path. While a newer check runs, it is [pending]. An invalid path gets no check. */
 internal data class PathCheck(
     val checked: CheckedPath? = null,
     val pending: Boolean = false,
 ) {
-    val result get() = checked?.result
+    val lastResult get() = checked?.result
 
     /** The result that can start a save: a finished check of [current]. */
     fun resultFor(current: EntryPath) = checked?.takeIf { !pending && it.path.value == current.value }?.result

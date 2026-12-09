@@ -18,11 +18,11 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import com.zangetsu101.pass.browser.CreateEntryPolicy
 import com.zangetsu101.pass.browser.EntryBrowserScreen
 import com.zangetsu101.pass.browser.EntryBrowserViewModel
 import com.zangetsu101.pass.browser.EntryDetailScreen
 import com.zangetsu101.pass.browser.EntryDetailViewModel
-import com.zangetsu101.pass.browser.NewEntryOrigin
 import com.zangetsu101.pass.browser.NewEntryScreen
 import com.zangetsu101.pass.browser.NewEntryViewModel
 import com.zangetsu101.pass.keymanagement.session.SessionState
@@ -185,7 +185,7 @@ fun PassAndroidNavHost(
                 entry<NewEntry> {
                     val vm =
                         hiltViewModel<NewEntryViewModel, NewEntryViewModel.Factory>(
-                            creationCallback = { factory -> factory.create(it.initialPath, origin = NewEntryOrigin.Browser) },
+                            creationCallback = { factory -> factory.create(it.initialPath, policy = CreateEntryPolicy.Browser) },
                         )
                     val navVm: NavViewModel = hiltViewModel()
                     NewEntryScreen(

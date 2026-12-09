@@ -16,6 +16,10 @@ internal class EntryPathOptions(
             }.groupingBy { it }
             .eachCount()
 
+    private val pathSet = paths.toSet()
+
+    operator fun contains(path: EntryPath) = path.value in pathSet
+
     fun hint(path: EntryPath): String {
         val count = folderCounts[path.folder]
         return when {

@@ -52,10 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zangetsu101.pass.decryption.noteLineCount
-import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryType
-import com.zangetsu101.pass.passstore.InsertPathCheck
 import com.zangetsu101.pass.ui.components.PassScaffold
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
@@ -71,38 +68,9 @@ internal fun NewEntryScreen(
     var edited by rememberSaveable { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(true) }
     var discardAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val entries by viewModel.entries.collectAsState()
-    val folders by viewModel.folders.collectAsState()
-    val options = remember(entries, folders) { EntryPathOptions(entries.map { it.path.removeSuffix(".gpg") }, folders) }
-    val pathInput by viewModel.pathInput.collectAsState()
-    val path = remember(pathInput) { EntryPath(pathInput) }
-    val pathCheck by viewModel.pathCheck.collectAsState()
-    // The save button follows the last result, also while it is pending, so it does not flicker as the user types.
-    val check = pathCheck.result
-    val currentCheck = pathCheck.resultFor(path)
-    val exists =
-        when (currentCheck) {
-            is InsertPathCheck.Existing -> true
-            InsertPathCheck.Available -> false
-            else -> entries.any { it.path == path.filePath }
-        }
-    val draft = viewModel.draft
-    val fromBrowser = draft.origin == NewEntryOrigin.Browser
-    val error =
-        draft.pathError(path, exists)?.takeIf { path.value.isNotEmpty() }
-            ?: (check as? InsertPathCheck.Unavailable)?.message
-    val enabled = !viewModel.saving && viewModel.savedPath == null
-    val canSave =
-        enabled &&
-            (check == InsertPathCheck.Available || check is InsertPathCheck.Existing) && draft.canSave(path, exists)
-    val noteLines = noteLineCount(draft.notes)
-    val suggestions =
-        remember(options, path, fromBrowser) {
-            options.suggestions(path).filter { it.folder || fromBrowser }
-        }
-    val card = draft.type == EntryType.Card
-
-    val changed = draft.changed(pathInput)
+    val state by viewModel.state.collectAsState()
+    val draft = state.draft
+    val enabled = state.enabled
 
     fun leave(
         confirmDiscard: Boolean,
@@ -112,33 +80,33 @@ internal fun NewEntryScreen(
         if (confirmDiscard) discardAction = action else action()
     }
 
-    val back = { leave(changed, onBack) }
+    val back = { leave(state.changed, onBack) }
     BackHandler(onBack = back)
-    LaunchedEffect(viewModel.savedPath) { viewModel.savedPath?.let(onSaved) }
+    LaunchedEffect(state.savedPath) { state.savedPath?.let(onSaved) }
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
             EditorTopBar(title = "new entry", enabled = enabled, onBack = back) {
-                if (fromBrowser) EntryTypeToggle(draft.type, enabled, viewModel::selectType)
+                if (state.allowTypeSwitch) EntryTypeToggle(draft.type, enabled, viewModel::selectType)
             }
             HorizontalDivider(color = PassColorsDark.Border)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 EntryPathField(
-                    input = pathInput,
-                    hint = options.hint(path),
-                    error = error,
-                    exists = exists,
+                    input = state.pathInput,
+                    hint = state.pathHint,
+                    error = state.pathError,
+                    exists = state.pathExists,
                     enabled = enabled,
-                    suggestions = suggestions,
-                    cardWarning = draft.cardFolderWarning(path),
-                    onAddCardFolder = { viewModel.updatePath("cards/${path.value}") },
+                    suggestions = state.suggestions,
+                    cardWarning = state.cardFolderWarning,
+                    onAddCardFolder = { viewModel.updatePath("cards/${state.path.value}") },
                     onPick = { suggestion ->
                         if (suggestion.folder) {
                             viewModel.updatePath("${suggestion.path}/")
                         } else {
-                            onOpenEntry?.let { open -> leave(edited || changed) { open("${suggestion.path}.gpg") } }
+                            onOpenEntry?.let { open -> leave(edited || state.changed) { open("${suggestion.path}.gpg") } }
                         }
                     },
                     onChange = {
@@ -147,7 +115,7 @@ internal fun NewEntryScreen(
                     },
                 )
                 Spacer(Modifier.height(20.dp))
-                if (card) {
+                if (draft.type == EntryType.Card) {
                     CardNumberField(
                         digits = draft.cardNumber,
                         enabled = enabled,
@@ -157,14 +125,17 @@ internal fun NewEntryScreen(
                         },
                     )
                 } else {
-                    LoginPasswordFields(viewModel, enabled, revealed, onToggleReveal = { revealed = !revealed }, onEdit = { edited = true })
+                    LoginPasswordFields(viewModel, draft, enabled, revealed, onToggleReveal = { revealed = !revealed }, onEdit = {
+                        edited =
+                            true
+                    })
                 }
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = PassColorsDark.Border)
                 Spacer(Modifier.height(12.dp))
                 NotesToggle(
                     open = draft.notesOpen,
-                    lineCount = noteLines,
+                    lineCount = state.noteLineCount,
                     type = draft.type,
                     enabled = enabled,
                     onToggle = viewModel::toggleNotes,
@@ -172,7 +143,7 @@ internal fun NewEntryScreen(
                 if (draft.notesOpen) {
                     Spacer(Modifier.height(6.dp))
                     NotesField(
-                        path = path.value,
+                        path = state.path.value,
                         notes = draft.notes,
                         enabled = enabled,
                         type = draft.type,
@@ -184,11 +155,11 @@ internal fun NewEntryScreen(
                 }
             }
             SaveFooter(
-                command = draft.plan(path, exists).command,
-                lineSummary = saveLineSummary(noteLines, draft.type),
-                enabled = canSave,
-                saving = viewModel.saving,
-                error = viewModel.error ?: draft.notesError,
+                command = state.savePlan.command,
+                lineSummary = saveLineSummary(state.noteLineCount, draft.type),
+                enabled = state.canSave,
+                saving = state.saving,
+                error = state.footerError,
                 showGlow = true,
                 onSave = viewModel::save,
             )
@@ -205,14 +176,14 @@ internal fun NewEntryScreen(
             onKeepEditing = { discardAction = null },
         )
     }
-    viewModel.replacement?.let { request ->
+    state.replacement?.let { request ->
         AlertDialog(
             onDismissRequest = viewModel::cancelReplace,
             title = { Text("replace ${request.path.value}?") },
             text = { Text("its notes and otp lines will be lost") },
             confirmButton = {
                 TextButton(
-                    enabled = canSave,
+                    enabled = state.canSave,
                     onClick = viewModel::replace,
                 ) { Text("replace") }
             },
@@ -225,13 +196,14 @@ internal fun NewEntryScreen(
 @Composable
 private fun LoginPasswordFields(
     viewModel: NewEntryViewModel,
+    draft: NewEntryDraft,
     enabled: Boolean,
     revealed: Boolean,
     onToggleReveal: () -> Unit,
     onEdit: () -> Unit,
 ) {
     var customizeOpen by rememberSaveable { mutableStateOf(false) }
-    val passwordDraft = viewModel.draft.passwordDraft
+    val passwordDraft = draft.passwordDraft
     PasswordCard(
         password = passwordDraft.password,
         status = if (passwordDraft.generated) PasswordStatus.Generated else PasswordStatus.Typed,
@@ -256,7 +228,7 @@ private fun LoginPasswordFields(
         onChange = viewModel::updateGenerator,
     )
     Spacer(Modifier.height(12.dp))
-    CopyAfterSaveRow(on = viewModel.draft.copyAfterSave, enabled = enabled, onToggle = viewModel::toggleCopyAfterSave)
+    CopyAfterSaveRow(on = draft.copyAfterSave, enabled = enabled, onToggle = viewModel::toggleCopyAfterSave)
 }
 
 @Composable

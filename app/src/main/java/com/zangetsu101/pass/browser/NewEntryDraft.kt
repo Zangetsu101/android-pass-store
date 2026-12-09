@@ -8,15 +8,6 @@ import com.zangetsu101.pass.passstore.PasswordSource
 import com.zangetsu101.pass.passstore.cardNumberDigits
 import com.zangetsu101.pass.passstore.parseCardNotes
 
-internal sealed interface NewEntryOrigin {
-    data object Browser : NewEntryOrigin
-
-    data class Autofill(
-        val type: EntryType,
-        val requiresSecurityCode: Boolean = false,
-    ) : NewEntryOrigin
-}
-
 /**
  * The state of the new-entry form. It keeps the password and the card number as separate fields, so a switch of type keeps both.
  * Keep this value in memory only. It holds secrets, so it must not go into saved state (ADR 0002).
@@ -26,12 +17,16 @@ internal data class NewEntryDraft(
     val passwordDraft: PasswordDraft,
     private val firstPassword: String = passwordDraft.password,
     private val inCardFolder: Boolean = EntryPath(initialPath).inCardFolder,
-    val origin: NewEntryOrigin = NewEntryOrigin.Browser,
-    val type: EntryType = (origin as? NewEntryOrigin.Autofill)?.type ?: if (inCardFolder) EntryType.Card else EntryType.Login,
+    val policy: CreateEntryPolicy = CreateEntryPolicy.Browser,
+    val type: EntryType =
+        when (val initial = policy.initialType) {
+            is InitialEntryType.Fixed -> initial.type
+            InitialEntryType.FromPath -> if (inCardFolder) EntryType.Card else EntryType.Login
+        },
     val cardNumber: String = "",
     val notes: String = "",
     val notesOpen: Boolean = type == EntryType.Card,
-    val copyAfterSave: Boolean = origin == NewEntryOrigin.Browser,
+    val copyAfterSave: Boolean = policy.defaultCopyAfterSave,
 ) {
     val secret get() = if (type == EntryType.Card) cardNumber else passwordDraft.password
 
@@ -46,17 +41,18 @@ internal data class NewEntryDraft(
     val notesError: String?
         get() =
             "enter a security code in the notes".takeIf {
-                (origin as? NewEntryOrigin.Autofill)?.requiresSecurityCode == true && parseCardNotes(notes)["cvv"].isNullOrBlank()
+                policy.requiresSecurityCode && parseCardNotes(notes)["cvv"].isNullOrBlank()
             }
 
-    fun selectType(value: EntryType) =
-        if (origin != NewEntryOrigin.Browser) this else copy(type = value, notesOpen = notesOpen || value == EntryType.Card)
+    fun selectType(value: EntryType) = if (policy.allowTypeSwitch) withType(value) else this
+
+    private fun withType(value: EntryType) = copy(type = value, notesOpen = notesOpen || value == EntryType.Card)
 
     /** Nothing switches the type back to login by itself. */
     fun updatePath(path: EntryPath): NewEntryDraft {
         val entered = path.inCardFolder && !inCardFolder
         val moved = copy(inCardFolder = path.inCardFolder)
-        return if (entered) moved.selectType(EntryType.Card) else moved
+        return if (entered && policy.autoSwitchToCardOnFolder) moved.withType(EntryType.Card) else moved
     }
 
     fun pathError(
@@ -65,8 +61,8 @@ internal data class NewEntryDraft(
     ): String? =
         path.error ?: when {
             type == EntryType.Login && path.inCardFolder -> "choose a folder for login entries"
-            origin is NewEntryOrigin.Autofill && type == EntryType.Card && !path.inCardFolder -> "choose a card folder"
-            origin is NewEntryOrigin.Autofill && exists -> "entry already exists"
+            policy.requireCardFolder && type == EntryType.Card && !path.inCardFolder -> "choose a card folder"
+            !policy.allowOverwrite && exists -> "entry already exists"
             else -> null
         }
 
