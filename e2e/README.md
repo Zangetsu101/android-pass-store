@@ -85,6 +85,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 ## Structure
 
 - `scripts/install.sh` installs the debug APK and downloads pinned public fixture keys.
+  It tries each key push again for up to 60 seconds while the shared storage on the device refuses writes.
 - `scripts/prepare-device.sh` checks enrollment for the current Android user. If a
   fingerprint exists, it preserves the device credentials and skips enrollment.
   Otherwise it enrolls a fingerprint on an emulator using test PIN `1234` and
@@ -145,8 +146,9 @@ failure screenshots, hierarchy, and logs. Test assertions are not retried.
 gh workflow run e2e.yml --ref <branch>
 ```
 
-Runner credential-preservation checks (no device required):
+Runner checks for credential preservation and fixture pushes (no device required):
 
 ```bash
 python3 e2e/scripts/test_prepare_device.py
+python3 e2e/scripts/test_install.py
 ```
