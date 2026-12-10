@@ -59,7 +59,7 @@ class EntryWriterTest {
             }
             coEvery { git.push() } throws IllegalStateException("read-only remote")
             coEvery { store.buildIndex() } returns listOf(entry)
-            val writer = EntryWriter(git, store, keyStore, backgroundScope)
+            val writer = EntryWriter(mockk(), git, store, keyStore, backgroundScope)
 
             val saved = writer.save(entry, source, "newpassword", "", PasswordSource.Given)
             withTimeout(1_000) { writer.pushFailures.first() }
@@ -80,7 +80,7 @@ class EntryWriterTest {
             coEvery { git.commitInsert(any(), any(), any()) } returns FileCommitInfo("abc1234", Instant.EPOCH)
             coEvery { git.push() } returns Unit
             coEvery { store.buildIndex() } returns emptyList()
-            val writer = EntryWriter(git, store, mockk(), backgroundScope)
+            val writer = EntryWriter(mockk(), git, store, mockk(), backgroundScope)
 
             writer.insert(EntryPath("dev/github"), null, "password", "", PasswordSource.Generated)
 
@@ -99,7 +99,7 @@ class EntryWriterTest {
             }
             val appScope = CoroutineScope(coroutineContext + SupervisorJob())
             try {
-                val writer = EntryWriter(git, mockk(), mockk(), appScope)
+                val writer = EntryWriter(mockk(), git, mockk(), mockk(), appScope)
 
                 val error = runCatching { writer.save(entry, source, "newpassword", "", PasswordSource.Given) }.exceptionOrNull()
 

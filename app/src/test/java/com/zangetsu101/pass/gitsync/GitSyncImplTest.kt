@@ -8,7 +8,9 @@ import com.zangetsu101.pass.decryption.ciphertextDigest
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
 import com.zangetsu101.pass.keymanagement.gpg.PublicKeySource
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
+import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryWriter
+import com.zangetsu101.pass.passstore.InsertPathCheck
 import com.zangetsu101.pass.passstore.PassStoreImpl
 import io.mockk.every
 import io.mockk.mockk
@@ -132,7 +134,7 @@ class GitSyncImplTest {
             val store = PassStoreImpl(context)
             store.buildIndex()
             coroutineScope {
-                val writer = EntryWriter(gitSync, store, keyStore, this)
+                val writer = EntryWriter(context, gitSync, store, keyStore, this)
                 for (path in listOf(privatePath, sharedPath)) {
                     val entry = store.index.value.single { it.path == path }
                     writer.delete(entry, entry.encryptedFile.readBytes().ciphertextDigest())
@@ -245,6 +247,39 @@ class GitSyncImplTest {
             Git.open(customDir).use { assertTrue("unrelated.gpg" in it.status().call().added) }
             val indexedEntry = PassStoreImpl(context).buildIndex().first { it.path == path }
             assertEquals(File(customDir, path), indexedEntry.encryptedFile)
+        }
+
+    @Test
+    fun `the insert path check finds a free path, an existing entry and a case conflict in the repository`() =
+        runTest {
+            publishRemoteEdit(".gpg-id", "alice@example.com\n")
+            gitSync.clone(bareRepo.toURI().toString(), repoDir.toPath())
+            val ring =
+                PGPainless
+                    .getInstance()
+                    .generateKey()
+                    .modernKeyRing("Alice Example <alice@example.com>")
+                    .pgpSecretKeyRing
+            val keyStore = mockk<GpgKeyStore>()
+            every { keyStore.publicKeySource() } returns
+                PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
+            val writer = EntryWriter(context, gitSync, mockk(), keyStore, this)
+
+            assertEquals(InsertPathCheck.Available, writer.checkInsertPath(EntryPath("web/github.com/bob")))
+            val existing = writer.checkInsertPath(EntryPath("web/github.com/alice"))
+            assertTrue(existing is InsertPathCheck.Existing)
+            assertTrue(
+                File(repoDir, "web/github.com/alice.gpg")
+                    .readBytes()
+                    .ciphertextDigest()
+                    .contentEquals((existing as InsertPathCheck.Existing).digest),
+            )
+            val conflict = writer.checkInsertPath(EntryPath("web/GitHub.com/bob"))
+            assertTrue("$conflict", conflict is InsertPathCheck.Unavailable)
+            assertEquals(
+                "\"GitHub.com\" conflicts with \"github.com\" on Windows",
+                (conflict as InsertPathCheck.Unavailable).message,
+            )
         }
 
     @Test
