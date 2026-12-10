@@ -8,7 +8,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 # adb printed this error in CI run 48604010714, when the emulator had just booted.
+# The pass_e2e emulator printed it once right after the first unlock, too.
 STORAGE_ERROR = "adb: error: failed to copy '%s' to '%s': remote couldn't create file: Operation not permitted"
+
+# The pass_e2e emulator printed this error after a cold boot, before the first unlock.
+LOCKED_ERROR = "adb: error: failed to copy '%s' to '%s': remote secure_mkdirs() failed: No such file or directory"
 
 ADB = r'''#!/usr/bin/env python3
 import os, pathlib, sys
@@ -21,6 +25,8 @@ if args[:1] == ['push']:
     count = int(failures.read_text()) if failures.exists() else 0
     if os.environ.get('FAKE_PUSH_ERROR') == 'offline':
         sys.exit('adb: device offline')
+    if os.environ.get('FAKE_PUSH_ERROR') == 'locked':
+        sys.exit(os.environ['FAKE_LOCKED_ERROR'] % (args[1], args[2]))
     if count < int(os.environ['FAKE_STORAGE_FAILURES']):
         failures.write_text(str(count + 1))
         sys.exit(os.environ['FAKE_STORAGE_ERROR'] % (args[1], args[2]))
@@ -46,6 +52,7 @@ class InstallTest(unittest.TestCase):
             env = dict(os.environ, PATH=f'{fake_dir}:{os.environ["PATH"]}',
                        FAKE_DEVICE=directory, FAKE_STORAGE_FAILURES=str(storage_failures),
                        FAKE_PUSH_ERROR=push_error, FAKE_STORAGE_ERROR=STORAGE_ERROR,
+                       FAKE_LOCKED_ERROR=LOCKED_ERROR,
                        ANDROID_SERIAL='emulator-test')
             result = subprocess.run(['bash', str(script)],
                                     env=env, capture_output=True, text=True)
@@ -66,10 +73,17 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.pushed_keys(calls), ['test-key.asc'] * 30 + ['test-key-auth.asc'])
 
-    def test_storage_that_never_accepts_writes_fails_with_a_hint(self):
+    def test_storage_that_never_accepts_writes_fails_after_the_limit(self):
         result, calls = self.run_install(storage_failures=30)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.pushed_keys(calls), ['test-key.asc'] * 30)
+        self.assertIn('for 60 seconds', result.stderr)
+        self.assertNotIn('install -r', calls)
+
+    def test_locked_storage_fails_at_once_with_the_unlock_hint(self):
+        result, calls = self.run_install(storage_failures=0, push_error='locked')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.pushed_keys(calls), ['test-key.asc'])
         self.assertIn('locksettings verify --old 1234', result.stderr)
         self.assertNotIn('install -r', calls)
 

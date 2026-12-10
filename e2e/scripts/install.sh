@@ -5,8 +5,10 @@ cd "$(dirname "$0")/../.."
 export ANDROID_SERIAL
 adb get-state
 
-# Shared storage can refuse writes for some time after boot, even when
-# sys.boot_completed is 1.
+# Shared storage refuses writes with "Operation not permitted" for some time
+# after boot, even when sys.boot_completed is 1. Before the first unlock of a
+# device with a PIN, the storage is not there, and adb reports that
+# secure_mkdirs() failed.
 push_fixture() {
   local output try tries=30 delay=2
   for ((try = 1; try <= tries; try++)); do
@@ -15,12 +17,16 @@ push_fixture() {
       return
     fi
     echo "$output" >&2
+    if [[ "$output" == *"secure_mkdirs() failed"* ]]; then
+      echo "The storage on the device is locked. Unlock it with the test PIN: adb shell locksettings verify --old 1234" >&2
+      return 1
+    fi
     if [[ "$output" != *"Operation not permitted"* ]]; then
       return 1
     fi
     sleep "$delay"
   done
-  echo "Storage refused $2 for $((tries * delay)) seconds. If the device has a PIN, unlock its storage: adb shell locksettings verify --old 1234" >&2
+  echo "Storage refused $2 for $((tries * delay)) seconds." >&2
   return 1
 }
 
