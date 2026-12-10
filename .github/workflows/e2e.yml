@@ -39,8 +39,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Check device setup safeguards
-        run: python3 e2e/scripts/test_prepare_device.py
+      - name: Check e2e script safeguards
+        run: |
+          python3 e2e/scripts/test_prepare_device.py
+          python3 e2e/scripts/test_install.py
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --console=plain
