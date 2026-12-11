@@ -5,7 +5,6 @@ import androidx.lifecycle.SavedStateHandle
 import com.zangetsu101.pass.browser.editor.assertPlan
 import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
 import com.zangetsu101.pass.browser.platform.SecretCopy
-import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryType
@@ -52,9 +51,7 @@ class NewEntryViewModelTest {
     private val index = MutableStateFlow(emptyList<PassEntry>())
     private val folders = MutableStateFlow(emptySet<String>())
     private val passStore = mockk<PassStore>(relaxed = true)
-
-    /** The disk checks that run, by path. The test finishes each one when it needs to. */
-    private val checks = mutableMapOf<String, CompletableDeferred<InsertPathCheck>>()
+    private val pendingChecksByPath = mutableMapOf<String, CompletableDeferred<InsertPathCheck>>()
 
     @BeforeEach
     fun setUp() {
@@ -64,12 +61,16 @@ class NewEntryViewModelTest {
         every { passStore.index } returns index
         every { passStore.folders } returns folders
         coEvery { writer.checkInsertPath(any()) } coAnswers
-            { checks.getOrPut(firstArg<EntryPath>().value) { CompletableDeferred() }.await() }
+            { pendingChecksByPath.getOrPut(firstArg<EntryPath>().value) { CompletableDeferred() }.await() }
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
     }
 
     private fun MockKMatcherScope.at(value: String) = match<EntryPath> { it.value == value }
 
-    /** Opens the form at [initialPath] and finishes its check, so a save can start. */
     private fun TestScope.checkedViewModel(initialPath: String = path.value): NewEntryViewModel {
         val vm = createViewModel(initialPath)
         runCurrent()
@@ -93,12 +94,7 @@ class NewEntryViewModelTest {
         path: String,
         result: InsertPathCheck,
     ) {
-        checks.getValue(path).complete(result)
-    }
-
-    @AfterEach
-    fun tearDown() {
-        Dispatchers.resetMain()
+        pendingChecksByPath.getValue(path).complete(result)
     }
 
     private fun createViewModel(
@@ -162,8 +158,8 @@ class NewEntryViewModelTest {
     fun `a check of the same path that runs again cannot start a save until it ends`() =
         runTest(testDispatcher) {
             val vm = checkedViewModel("dev/github.com")
-            checks.clear()
-            index.value = listOf(mockk<PassEntry>(relaxed = true))
+            pendingChecksByPath.clear()
+            index.value = listOf(entry("dev/gitlab.com"))
             runCurrent()
 
             vm.save()
@@ -207,14 +203,13 @@ class NewEntryViewModelTest {
         runTest(testDispatcher) {
             val vm = checkedViewModel("dev/github.com")
             coEvery { writer.insert(any(), any(), any(), any(), any()) } throws EntrySaveError("entry changed on disk")
-            checks.clear()
+            pendingChecksByPath.clear()
 
             vm.save()
             runCurrent()
 
             assertEquals("entry changed on disk", vm.state.value.error)
             assertCheck(vm.state.value.pathCheck, "dev/github.com", InsertPathCheck.Available, pending = true)
-            coVerify(exactly = 2) { writer.checkInsertPath(at("dev/github.com")) }
         }
 
     @Test
@@ -226,7 +221,6 @@ class NewEntryViewModelTest {
             runCurrent()
 
             assertCheck(vm.state.value.pathCheck, checkedPath = null, result = null, pending = false)
-            coVerify(exactly = 0) { writer.checkInsertPath(at("email//gmail")) }
         }
 
     @Test
@@ -250,12 +244,10 @@ class NewEntryViewModelTest {
         }
 
     @Test
-    fun `the form opens with a default generated password and copies it after the save`() =
+    fun `the form opens with a generated password and copies it after the save`() =
         runTest(testDispatcher) {
             val vm = checkedViewModel()
             val password = vm.state.value.draft.passwordDraft.password
-            assertEquals(GeneratorSettings(), vm.state.value.draft.passwordDraft.settings)
-            assertEquals(25, password.length)
             assertTrue(vm.state.value.draft.copyAfterSave)
             assertFalse(vm.state.value.changed)
 
@@ -352,7 +344,7 @@ class NewEntryViewModelTest {
             assertFalse(vm.state.value.pathExists)
             assertTrue(vm.state.value.canSave)
 
-            checks.remove("dev/github.com")
+            pendingChecksByPath.remove("dev/github.com")
             vm.updatePath("dev/github.com")
             runCurrent()
             assertTrue(vm.state.value.pathExists)

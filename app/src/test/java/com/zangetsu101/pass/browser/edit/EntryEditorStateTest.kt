@@ -44,8 +44,9 @@ class EntryEditorStateTest {
 
     @Test
     fun `a changed card number saves as digits`() {
-        val editor = editor("4111 1111 1111 1111", SecretDraft.CardNumber("4111111111111112"), "cards/visa")
-        assertPlan(editor.plan, "pass insert -m -f cards/visa", PasswordSource.Given, "4111111111111112")
+        val editor = editor("4111 1111 1111 1111", SecretDraft.CardNumber("4111111111111111"), "cards/visa")
+        val changed = editor.updateCardNumber("4242 4242-4242 4242")
+        assertPlan(changed.plan, "pass insert -m -f cards/visa", PasswordSource.Given, "4242424242424242")
     }
 
     @Test
