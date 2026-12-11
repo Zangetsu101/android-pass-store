@@ -109,7 +109,7 @@ class CloneProgressViewModel
                                     title: String,
                                     totalWork: Int,
                                 ) {
-                                    _state.update { it.copy(logs = it.logs + LogEntry.Progress(title, 0, totalWork)) }
+                                    _state.update { it.copy(logs = it.logs + LogEntry.Progress(title.lowercase(), 0, totalWork)) }
                                 }
 
                                 override fun update(completed: Int) {

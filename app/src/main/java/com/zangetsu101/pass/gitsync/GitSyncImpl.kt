@@ -263,7 +263,7 @@ class GitSyncImpl
                             .map { it.removeSuffix(".gpg") }
                             .sorted()
                     if (conflicts.isNotEmpty()) throw SyncError.Conflict(conflicts)
-                    throw SyncError.RecoveryFailure("could not rebase the local changes (${result.status}).")
+                    throw SyncError.RecoveryFailure("could not rebase the local changes (${result.status.name.lowercase()}).")
                 }
             } finally {
                 if (git.repository.repositoryState.isRebasing) {
