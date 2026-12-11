@@ -513,7 +513,7 @@ class EntryDetailViewModelTest {
             runCurrent()
             viewModel.onLifecycleChanged(resumed = true)
 
-            assertEquals(UnlockState.Failed("Session ended — unlock again"), viewModel.state.value.unlockState)
+            assertEquals(UnlockState.Failed("session ended — unlock again"), viewModel.state.value.unlockState)
         }
 
     @Test
@@ -806,7 +806,7 @@ class EntryDetailViewModelTest {
             runCurrent()
 
             assertEquals(
-                UnlockState.Failed("Session expired — return to home and unlock"),
+                UnlockState.Failed("session expired — return to home and unlock"),
                 viewModel.state.value.unlockState,
             )
         }

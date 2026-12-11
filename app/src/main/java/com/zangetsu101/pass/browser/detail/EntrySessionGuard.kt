@@ -47,7 +47,7 @@ internal class EntrySessionGuard(
                     !(current.showingSavedEntry && session.reason == EndReason.TIMEOUT)
                 ) {
                     forget()
-                    state.update { it.locked().copy(heldUnlockState = UnlockState.Failed("Session ended — unlock again")) }
+                    state.update { it.locked().copy(heldUnlockState = UnlockState.Failed("session ended — unlock again")) }
                 }
             }
         }
@@ -100,9 +100,9 @@ internal class EntrySessionGuard(
                 } catch (e: BiometricAuthException) {
                     state.update { it.copy(heldUnlockState = UnlockState.Idle, showingSavedEntry = false) }
                 } catch (e: SessionError.NoActiveSession) {
-                    state.update { it.copy(heldUnlockState = UnlockState.Failed("Session expired — return to home and unlock")) }
+                    state.update { it.copy(heldUnlockState = UnlockState.Failed("session expired — return to home and unlock")) }
                 } catch (e: Exception) {
-                    state.update { it.copy(heldUnlockState = UnlockState.Failed(e.message ?: "Decryption failed")) }
+                    state.update { it.copy(heldUnlockState = UnlockState.Failed(e.message ?: "decryption failed")) }
                 }
             }
     }
