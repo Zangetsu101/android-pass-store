@@ -72,7 +72,7 @@ class SessionStartViewModel
                 } catch (e: SessionError) {
                     _state.update { it.copy(loading = false, error = e.message) }
                 } catch (e: Exception) {
-                    _state.update { it.copy(loading = false, error = e.message ?: "Failed to start session") }
+                    _state.update { it.copy(loading = false, error = e.message ?: "failed to start session") }
                 }
             }
         }

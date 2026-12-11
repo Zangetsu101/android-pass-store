@@ -139,7 +139,7 @@ fun OnboardingGpgImportScreen(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Your key must be passphrase-protected. You'll enter it when starting a session.",
+            text = "your key must be passphrase-protected. you'll enter it when starting a session.",
             style = PassType.Caption,
             color = PassColorsDark.TextFaint,
         )

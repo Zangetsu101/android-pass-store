@@ -32,7 +32,7 @@ internal class EntryEncryption(
                 ?.get(1)
                 ?.trim()
                 .orEmpty()
-        if (name.isEmpty() || identity == null) throw EntrySaveError("first GPG user ID needs a name and email")
+        if (name.isEmpty() || identity == null) throw EntrySaveError("first gpg user id needs a name and email")
         return PersonIdent(name, identity.groupValues[2])
     }
 

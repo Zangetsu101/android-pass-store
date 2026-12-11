@@ -101,9 +101,9 @@ class NewEntryPathTest {
                 Arguments.of("email>gmail", "path has an invalid character"),
                 Arguments.of("email|gmail", "path has an invalid character"),
                 Arguments.of("email\tgmail", "path has an invalid character"),
-                Arguments.of("NUL", "path uses a name reserved by Windows"),
-                Arguments.of("work/com1.txt", "path uses a name reserved by Windows"),
-                Arguments.of("work/LPT¹", "path uses a name reserved by Windows"),
+                Arguments.of("NUL", "path uses a name reserved by windows"),
+                Arguments.of("work/com1.txt", "path uses a name reserved by windows"),
+                Arguments.of("work/LPT¹", "path uses a name reserved by windows"),
                 Arguments.of("dev./alice", "a folder name cannot end with a space or dot"),
                 Arguments.of("dev /alice", "a folder name cannot end with a space or dot"),
             )

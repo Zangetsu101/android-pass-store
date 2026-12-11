@@ -176,11 +176,11 @@ class GitSyncImpl
 
             val upstream =
                 repo.resolve(remote.trackingRef)
-                    ?: throw SyncError.RecoveryFailure("The tracked branch is missing. Check the remote branch.")
+                    ?: throw SyncError.RecoveryFailure("the tracked branch is missing. check the remote branch.")
             if (before != upstream) {
                 val base =
                     mergeBase(repo, before, upstream)
-                        ?: throw SyncError.RecoveryFailure("The remote replaced its history. Check the remote branch before syncing.")
+                        ?: throw SyncError.RecoveryFailure("the remote replaced its history. check the remote branch before syncing.")
                 if (base != upstream) {
                     if (base != before) {
                         val localPaths = commitsBetween(git, upstream, before).flatMap { entryPaths(git, it) }.toSet()
@@ -228,7 +228,7 @@ class GitSyncImpl
                         current.unpushed.isEmpty() || git.repository.repositoryState != RepositoryState.SAFE ||
                         !git.status().call().isClean
                     ) {
-                        throw SyncError.RecoveryFailure("The working copy changed. Return home and sync again before discarding.")
+                        throw SyncError.RecoveryFailure("the working copy changed. return home and sync again before discarding.")
                     }
                     withContext(NonCancellable) {
                         git
@@ -250,7 +250,7 @@ class GitSyncImpl
             upstream: ObjectId,
         ) {
             if (git.repository.repositoryState != RepositoryState.SAFE || !git.status().call().isClean) {
-                throw SyncError.RecoveryFailure("The working copy has unfinished changes. Resolve them before syncing.")
+                throw SyncError.RecoveryFailure("the working copy has unfinished changes. resolve them before syncing.")
             }
             try {
                 val result = git.rebase().setUpstream(upstream).call()
@@ -263,7 +263,7 @@ class GitSyncImpl
                             .map { it.removeSuffix(".gpg") }
                             .sorted()
                     if (conflicts.isNotEmpty()) throw SyncError.Conflict(conflicts)
-                    throw SyncError.RecoveryFailure("Could not rebase the local changes (${result.status}).")
+                    throw SyncError.RecoveryFailure("could not rebase the local changes (${result.status}).")
                 }
             } finally {
                 if (git.repository.repositoryState.isRebasing) {
@@ -294,7 +294,7 @@ class GitSyncImpl
                     when {
                         message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true) -> {
                             SyncError.RecoveryFailure(
-                                "The remote rejected the push. Check that your SSH key has write access and try again.",
+                                "the remote rejected the push. check that your ssh key has write access and try again.",
                             )
                         }
 
@@ -309,7 +309,7 @@ class GitSyncImpl
                 }
 
                 else -> {
-                    SyncError.RecoveryFailure("$command failed. Try syncing again.")
+                    SyncError.RecoveryFailure("$command failed. try syncing again.")
                 }
             }
 
@@ -606,7 +606,7 @@ class GitSyncImpl
                     it.status != RemoteRefUpdate.Status.OK && it.status != RemoteRefUpdate.Status.UP_TO_DATE
                 }
             ) {
-                throw SyncError.RecoveryFailure("The remote rejected the push. Check that your SSH key has write access and try again.")
+                throw SyncError.RecoveryFailure("the remote rejected the push. check that your ssh key has write access and try again.")
             }
         }
 

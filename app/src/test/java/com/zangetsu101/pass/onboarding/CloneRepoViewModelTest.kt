@@ -100,7 +100,7 @@ class CloneRepoViewModelTest {
             val result = vm.validateRemoteUrl()
 
             assertFalse(result)
-            assertEquals("Repository path is required", vm.form.value.remoteUrlError)
+            assertEquals("repository path is required", vm.form.value.remoteUrlError)
         }
 
     @Test
@@ -140,7 +140,7 @@ class CloneRepoViewModelTest {
             val result = vm.validateRemoteUrl()
 
             assertFalse(result)
-            assertEquals("Enter a GitHub repo path like user/pass-store.git", vm.form.value.remoteUrlError)
+            assertEquals("enter a github repo path like user/pass-store.git", vm.form.value.remoteUrlError)
         }
 
     // setSource toggle
@@ -224,7 +224,7 @@ class CloneRepoViewModelTest {
 
             vm.onClone("wrong")
 
-            assertEquals(Extraction.Failed("Wrong passphrase"), vm.extraction.value)
+            assertEquals(Extraction.Failed("wrong passphrase"), vm.extraction.value)
         }
 
     // regenerateSshKey

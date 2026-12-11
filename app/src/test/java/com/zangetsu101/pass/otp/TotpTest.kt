@@ -111,7 +111,7 @@ class TotpTest {
             "otpauth://totp/test?secret=MZ",
             "$base%",
         )) {
-            assertEquals(Otp.Invalid("invalid otpauth URI"), parseOtp(line), line)
+            assertEquals(Otp.Invalid("invalid otpauth uri"), parseOtp(line), line)
         }
         assertEquals(Otp.Invalid("hotp is not supported"), parseOtp("otpauth://hotp/test?secret=MY&counter=0"))
         assertFalse(parseOtp(base).toString().contains("GEZD"))

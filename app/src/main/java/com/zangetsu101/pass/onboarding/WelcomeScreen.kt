@@ -243,7 +243,7 @@ private fun BlockedActions(
         when (failure) {
             PreflightFailure.BiometricNotEnrolled -> {
                 "strong biometric required" to
-                    "pass.android requires a strong biometric, such as a supported fingerprint or face unlock. enroll one in Android Settings and we'll re-check automatically. a screen lock PIN alone isn't supported."
+                    "pass.android requires a strong biometric, such as a supported fingerprint or face unlock. enroll one in android settings and we'll re-check automatically. a screen lock pin alone isn't supported."
             }
 
             PreflightFailure.ApiTooLow -> {

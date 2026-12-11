@@ -233,7 +233,7 @@ class GitSyncImplTest {
             val conflict = writer.checkInsertPath(EntryPath("web/GitHub.com/bob"))
             assertTrue("$conflict", conflict is InsertPathCheck.Unavailable)
             assertEquals(
-                "\"GitHub.com\" conflicts with \"github.com\" on Windows",
+                "\"GitHub.com\" conflicts with \"github.com\" on windows",
                 (conflict as InsertPathCheck.Unavailable).message,
             )
         }

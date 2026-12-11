@@ -30,7 +30,7 @@ class GpgKeyStoreImpl(
     override fun storeImportedGpgKey(armoredKey: String) = store(armoredKey.toByteArray())
 
     override fun validatePassphrase(passphrase: String) {
-        check(exists()) { "No GPG key imported" }
+        check(exists()) { "no gpg key imported" }
         val keys = storedKeyRing()
         val decryptor =
             BcPBESecretKeyDecryptorBuilder(BcPGPDigestCalculatorProvider())
@@ -44,7 +44,7 @@ class GpgKeyStoreImpl(
     }
 
     override fun loadAndUnlock(passphrase: String): GpgPrivateKey {
-        check(exists()) { "No GPG key imported" }
+        check(exists()) { "no gpg key imported" }
         val keys = storedKeyRing()
         val decryptor =
             BcPBESecretKeyDecryptorBuilder(BcPGPDigestCalculatorProvider())
@@ -108,7 +108,7 @@ class GpgKeyStoreImpl(
         passphrase: String,
         keyId: Long,
     ): ByteArray {
-        check(exists()) { "No GPG key imported" }
+        check(exists()) { "no gpg key imported" }
         val keys = storedKeyRing()
         val decryptor =
             BcPBESecretKeyDecryptorBuilder(BcPGPDigestCalculatorProvider())
