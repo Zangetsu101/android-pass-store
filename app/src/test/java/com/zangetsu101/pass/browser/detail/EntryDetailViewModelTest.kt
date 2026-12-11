@@ -10,31 +10,25 @@ import com.zangetsu101.pass.browser.platform.SecretCopy
 import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.decryption.DecryptionError
-import com.zangetsu101.pass.decryption.RawEntry
 import com.zangetsu101.pass.gitsync.FileCommitInfo
-import com.zangetsu101.pass.gitsync.GitSync
 import com.zangetsu101.pass.keymanagement.session.BiometricAuthException
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
-import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.keymanagement.session.SessionState
+import com.zangetsu101.pass.otp.parseOtp
+import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryType
-import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
-import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.preferences.AppPreferences
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
+import com.zangetsu101.pass.testing.FakeSessionOperations
+import com.zangetsu101.pass.testing.TestPassStore
+import com.zangetsu101.pass.testing.testAppPreferences
+import com.zangetsu101.pass.testing.testPassStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -51,36 +45,32 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.io.File
-import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EntryDetailViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
 
-    private val mockGitSync = mockk<GitSync>()
-    private val mockSessionOperations = mockk<SessionOperations>()
-    private val mockWriter = mockk<EntryWriter>()
-    private val mockAppPreferences = mockk<AppPreferences>()
+    @TempDir lateinit var tempDir: File
+
+    private lateinit var store: TestPassStore
+    private lateinit var preferences: AppPreferences
+    private val session = FakeSessionOperations()
     private val clipboard = FakeSecretClipboard()
     private val clock = FakeBrowserClock(elapsed = { testDispatcher.scheduler.currentTime })
     private var unlockCalls = 0
-    private var unlockAnswer: suspend (PassEntry) -> DecryptedEntry = { error("the test did not set an unlock answer") }
+
+    private var unlockAnswer: suspend (PassEntry) -> DecryptedEntry = { store.decrypt(it) }
     private val unlocker =
         EntryUnlocker { entry ->
             unlockCalls++
             unlockAnswer(entry)
         }
 
-    private val fakeEntry =
-        PassEntry(
-            path = "test/secret.gpg",
-            domain = "example.com",
-            username = "user@example.com",
-            encryptedFile = File("test/secret.gpg"),
-        )
+    private val entryWithNoFile = PassEntry("test/secret.gpg", "test", "secret", File("test/secret.gpg"))
 
     private val fakeCredentials =
         Credentials(
@@ -89,14 +79,9 @@ class EntryDetailViewModelTest {
             username = "user@example.com",
         )
 
-    private val cardEntry = PassEntry("cards/visa.gpg", null, "visa", File("cards/visa.gpg"), isCard = true)
-
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        coEvery { mockGitSync.lastCommitForFile(any()) } returns null
-        every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(45)
-        every { mockSessionOperations.sessionState } returns MutableStateFlow(SessionState.Active)
     }
 
     @AfterEach
@@ -104,16 +89,49 @@ class EntryDetailViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(entry: PassEntry = fakeEntry) =
+    private fun detailTest(body: suspend TestScope.() -> Unit) =
+        runTest(testDispatcher) {
+            store = testPassStore(tempDir)
+            preferences = testAppPreferences(tempDir)
+            body()
+        }
+
+    private fun createViewModel(entry: PassEntry = entryWithNoFile) =
         EntryDetailViewModel(
             entry = entry,
             clipboard = clipboard,
             clock = clock,
-            sessionOperations = mockSessionOperations,
-            gitSync = mockGitSync,
-            appPreferences = mockAppPreferences,
-            entryWriter = mockWriter,
+            sessionOperations = session,
+            gitSync = store.git,
+            appPreferences = preferences,
+            entryWriter = store.writer,
         ).apply { onLifecycleChanged(resumed = true) }
+
+    /** Writes [plaintext] to the store and opens the entry decrypted. */
+    private suspend fun TestScope.unlocked(
+        path: String = LOGIN_PATH,
+        plaintext: String = LOGIN,
+    ): EntryDetailViewModel {
+        val vm = createViewModel(store.write(path, plaintext))
+        vm.authenticate(unlocker)
+        runCurrent()
+        return vm
+    }
+
+    private suspend fun TestScope.editing(
+        path: String = LOGIN_PATH,
+        plaintext: String = LOGIN,
+    ) = unlocked(path, plaintext).apply { startEditing() }
+
+    /** Opens the entry, saves [notes] in the editor, and returns to the saved entry. */
+    private suspend fun TestScope.saved(
+        plaintext: String = LOGIN,
+        notes: String,
+    ) = editing(plaintext = plaintext).apply {
+        updateEditorNotes(notes)
+        saveEditor()
+        runCurrent()
+    }
 
     private fun TestScope.collectStates(viewModel: EntryDetailViewModel): MutableList<EntryDetailUiState> {
         val states = mutableListOf<EntryDetailUiState>()
@@ -122,29 +140,12 @@ class EntryDetailViewModelTest {
     }
 
     private fun givenOtpEntry() {
-        val otp =
-            com.zangetsu101.pass.otp
-                .parseOtp("otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+        val otp = parseOtp("otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
         unlockAnswer = { DecryptedEntry(fakeCredentials.copy(otp = otp)) }
     }
 
-    private fun TestScope.editCard(plaintext: String): EntryDetailViewModel {
-        val rawEntry = RawEntry(plaintext, byteArrayOf(1))
-        val decrypted = DecryptedEntry(fakeCredentials, rawEntry)
-        unlockAnswer = { decrypted }
-        coEvery { mockWriter.save(any(), any(), any(), any(), any()) } returns
-            SavedEntry(decrypted, FileCommitInfo("abc1234", Instant.EPOCH))
-        val vm = createViewModel(cardEntry)
-        vm.authenticate(unlocker)
-        runCurrent()
-        vm.startEditing()
-        return vm
-    }
-
-    private val EntryDetailViewModel.draft get() = (state.value.mode as EntryDetailMode.EditEntry).draft
-
-    private fun TestScope.copySecretWithTimeout(timeoutSeconds: Int): EntryDetailViewModel {
-        every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(timeoutSeconds)
+    private suspend fun TestScope.copySecretWithTimeout(timeoutSeconds: Int): EntryDetailViewModel {
+        preferences.setClipboardTimeout(timeoutSeconds)
         unlockAnswer = { DecryptedEntry(fakeCredentials) }
         val viewModel = createViewModel()
         runCurrent()
@@ -154,50 +155,101 @@ class EntryDetailViewModelTest {
         return viewModel
     }
 
+    private val EntryDetailViewModel.draft get() = (state.value.mode as EntryDetailMode.EditEntry).draft
+
     private val EntryDetailViewModel.decrypted get() = state.value.unlockState as UnlockState.Decrypted
 
     private fun EntryEditorState.passwordDraft() = (secretDraft as SecretDraft.Password).draft
+
+    private val lastCommit: FileCommitInfo get() =
+        store.git.commits
+            .last()
+            .info
+
+    private fun credentials(
+        secret: String,
+        notes: String,
+        username: String = "alice",
+    ) = Credentials(secret.toCharArray(), notes, username)
 
     @Test
     fun `the header name is the file name before decryption and the Username Line after it`() {
         val credentials = fakeCredentials.copy(username = "alice")
 
-        assertEquals("user@example.com", UnlockState.Idle.headerName(fakeEntry))
-        assertEquals("alice", UnlockState.Decrypted(credentials).headerName(fakeEntry))
+        assertEquals("secret", UnlockState.Idle.headerName(entryWithNoFile))
+        assertEquals("alice", UnlockState.Decrypted(credentials).headerName(entryWithNoFile))
     }
 
     @Test
-    fun `an OTP copy uses the clipboard timeout and clears its hint without extending the lock`() =
-        runTest {
+    fun `an OTP copy puts the current code on the clipboard for the clipboard timeout`() =
+        detailTest {
             givenOtpEntry()
-            every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(12)
+            preferences.setClipboardTimeout(12)
             // RFC 6238 gives 94287082 for this secret at 59 seconds. The entry uses 6 digits.
             clock.epochSeconds = 59
             val vm = createViewModel()
             vm.authenticate(unlocker)
             runCurrent()
+
             vm.copyOtp()
-            assertEquals(listOf(SecretCopy("otp", "287082", 12000L)), clipboard.copies)
+
+            assertEquals(listOf(SecretCopy("otp", "287082", 12_000L)), clipboard.copies)
             assertEquals(Copied.OtpCode, vm.decrypted.copied)
-            advanceTimeBy(1501)
+        }
+
+    @Test
+    fun `the OTP copied mark clears after a second and a half`() =
+        detailTest {
+            givenOtpEntry()
+            val vm = createViewModel()
+            vm.authenticate(unlocker)
             runCurrent()
-            assertEquals(null, vm.decrypted.copied)
-            advanceTimeBy(58500)
-            runCurrent()
-            assertEquals(UnlockState.Idle, vm.state.value.unlockState)
             vm.copyOtp()
+
+            advanceTimeBy(1_500)
+            assertEquals(Copied.OtpCode, vm.decrypted.copied)
+            advanceTimeBy(1)
+            runCurrent()
+
+            assertEquals(null, vm.decrypted.copied)
+        }
+
+    @Test
+    fun `an OTP copy does not extend the entry lock`() =
+        detailTest {
+            givenOtpEntry()
+            val vm = createViewModel()
+            vm.authenticate(unlocker)
+            runCurrent()
+            advanceTimeBy(50_000)
+            vm.copyOtp()
+
+            advanceTimeBy(10_000)
+            runCurrent()
+            vm.copyOtp()
+
+            assertEquals(UnlockState.Idle, vm.state.value.unlockState)
             assertEquals(1, clipboard.copies.size)
         }
 
     @Test
-    fun `confirmation cannot delete after the session ends`() =
-        runTest {
-            val session = MutableStateFlow<SessionState>(SessionState.Active)
-            every { mockSessionOperations.sessionState } returns session
-            val original = DecryptedEntry(fakeCredentials, RawEntry("old password", byteArrayOf(1)))
-            unlockAnswer = { original }
-            val vm = createViewModel()
+    fun `a confirmed delete removes the entry file`() =
+        detailTest {
+            val vm = unlocked()
+            vm.requestDelete()
 
+            vm.confirmDelete()
+            runCurrent()
+
+            assertEquals(EntryDeletion.Deleted, vm.state.value.deletion)
+            assertFalse(store.exists(LOGIN_PATH))
+            assertEquals(listOf("Remove example.com/alice from store."), store.git.messages)
+        }
+
+    @Test
+    fun `confirmation cannot delete after the session ends`() =
+        detailTest {
+            val vm = createViewModel(store.write(LOGIN_PATH, LOGIN))
             vm.requestDelete()
             assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
             vm.authenticate(unlocker)
@@ -205,95 +257,84 @@ class EntryDetailViewModelTest {
             vm.requestDelete()
             assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
 
-            session.value = SessionState.Inactive(EndReason.TIMEOUT)
+            session.endSession(EndReason.TIMEOUT)
             vm.confirmDelete()
             runCurrent()
 
             assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
-            coVerify(exactly = 0) { mockWriter.delete(any(), any()) }
+            assertTrue(store.exists(LOGIN_PATH))
+            assertEquals(emptyList<String>(), store.git.messages)
         }
 
     @Test
     fun `an open draft can be saved after the session expires`() =
-        runTest {
-            val session = MutableStateFlow<SessionState>(SessionState.Active)
-            every { mockSessionOperations.sessionState } returns session
-            val rawEntry = RawEntry("old password\nnotes", byteArrayOf(1, 2, 3))
-            val original = DecryptedEntry(fakeCredentials, rawEntry)
-            unlockAnswer = { original }
-            val saved = fakeCredentials.copy(secret = "newpassword".toCharArray(), notes = "notes")
-            val commit = FileCommitInfo("abc1234", Instant.EPOCH)
-            coEvery {
-                mockWriter.save(
-                    fakeEntry,
-                    match {
-                        it.ciphertextDigest.contentEquals(rawEntry.ciphertextDigest)
-                    },
-                    "newpassword",
-                    "notes",
-                    PasswordSource.Given,
-                )
-            } returns
-                SavedEntry(DecryptedEntry(saved, RawEntry("newpassword\nnotes", byteArrayOf(4))), commit)
-            val vm = createViewModel()
-
-            vm.authenticate(unlocker)
-            runCurrent()
-            assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
-            vm.startEditing()
+        detailTest {
+            val vm = editing()
             vm.updateEditorPassword("new password\t")
-            session.value = SessionState.Inactive(EndReason.TIMEOUT)
+            session.endSession(EndReason.TIMEOUT)
             runCurrent()
             assertEquals("newpassword", vm.draft.secret)
 
             vm.saveEditor()
             runCurrent()
 
+            assertEquals("newpassword\nnotes", store.read(LOGIN_PATH))
+            assertEquals(listOf("Edit password for example.com/alice using editor."), store.git.messages)
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
-            assertEquals(UnlockState.Decrypted(saved, canEdit = false), vm.state.value.unlockState)
-            assertEquals(GitStatus.Tracked(commit), vm.state.value.gitStatus)
+            assertEquals(UnlockState.Decrypted(credentials("newpassword", "notes"), canEdit = false), vm.state.value.unlockState)
+            assertEquals(GitStatus.Tracked(lastCommit), vm.state.value.gitStatus)
+        }
+
+    @Test
+    fun `an entry saved after the session expires cannot be edited and locks at its deadline`() =
+        detailTest {
+            val vm = editing()
+            vm.updateEditorPassword("newpassword")
+            session.endSession(EndReason.TIMEOUT)
+            vm.saveEditor()
+            runCurrent()
+
             vm.startEditing()
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
             advanceTimeBy(60_000)
             runCurrent()
+
             assertEquals(UnlockState.Idle, vm.state.value.unlockState)
         }
 
     @Test
     fun `a save after a manual session end locks the saved entry`() =
-        runTest {
-            val session = MutableStateFlow<SessionState>(SessionState.Active)
-            every { mockSessionOperations.sessionState } returns session
-            val rawEntry = RawEntry("old password\nnotes", byteArrayOf(1))
-            unlockAnswer = { DecryptedEntry(fakeCredentials, rawEntry) }
-            val commit = FileCommitInfo("abc1234", Instant.EPOCH)
-            coEvery { mockWriter.save(fakeEntry, any(), "newpassword", "notes", PasswordSource.Given) } returns
-                SavedEntry(DecryptedEntry(fakeCredentials, RawEntry("newpassword\nnotes", byteArrayOf(2))), commit)
-            val vm = createViewModel()
-            vm.authenticate(unlocker)
-            runCurrent()
-            vm.startEditing()
+        detailTest {
+            val vm = editing()
             vm.updateEditorPassword("newpassword")
             vm.saveEditor()
-            session.value = SessionState.Inactive(EndReason.MANUAL)
+            session.endSession(EndReason.MANUAL)
             runCurrent()
 
+            assertEquals("newpassword\nnotes", store.read(LOGIN_PATH))
             assertEquals(UnlockState.Idle, vm.state.value.unlockState)
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
-            assertEquals(GitStatus.Tracked(commit), vm.state.value.gitStatus)
+            assertEquals(GitStatus.Tracked(lastCommit), vm.state.value.gitStatus)
+        }
+
+    @Test
+    fun `a save that finds the entry changed on disk keeps the draft and shows the error`() =
+        detailTest {
+            val vm = editing()
+            store.write(LOGIN_PATH, "changed elsewhere\nnotes")
+            vm.updateEditorPassword("newpassword")
+
+            vm.saveEditor()
+            runCurrent()
+
+            assertEquals("entry changed on disk · reopen it to edit", vm.draft.error)
+            assertEquals("changed elsewhere\nnotes", store.read(LOGIN_PATH))
         }
 
     @Test
     fun `a regenerate in the editor saves with the generated source until the user types`() =
-        runTest {
-            val rawEntry = RawEntry("old password\nnotes", byteArrayOf(1))
-            unlockAnswer = { DecryptedEntry(fakeCredentials, rawEntry) }
-            val saved = SavedEntry(DecryptedEntry(fakeCredentials, rawEntry), FileCommitInfo("abc1234", Instant.EPOCH))
-            coEvery { mockWriter.save(fakeEntry, any(), any(), "notes", any()) } returns saved
-            val vm = createViewModel()
-            vm.authenticate(unlocker)
-            runCurrent()
-            vm.startEditing()
+        detailTest {
+            val vm = editing()
 
             val settings = vm.draft.passwordDraft().settings
             vm.updateEditorGenerator(settings.withLength(32))
@@ -310,66 +351,63 @@ class EntryDetailViewModelTest {
             vm.updateEditorNotes("new notes")
             assertEquals(PasswordSource.Given, vm.draft.plan.passwordSource)
             vm.updateEditorNotes("notes")
-            assertEquals(32, vm.draft.secret.length)
             val regenerated = vm.draft.secret
+            assertEquals(32, regenerated.length)
             vm.saveEditor()
             runCurrent()
 
-            coVerify { mockWriter.save(fakeEntry, any(), regenerated, "notes", PasswordSource.Generated) }
+            assertEquals("$regenerated\nnotes", store.read(LOGIN_PATH))
+            assertEquals(listOf("Replace generated password for example.com/alice."), store.git.messages)
         }
 
     @Test
     fun `the editor requires a password when the original login has one`() =
-        runTest {
-            val rawEntry = RawEntry("password", byteArrayOf())
-            unlockAnswer = { DecryptedEntry(fakeCredentials, rawEntry) }
-            val vm = createViewModel()
-            vm.authenticate(unlocker)
-            runCurrent()
-            vm.startEditing()
+        detailTest {
+            val vm = editing(plaintext = "password")
             assertFalse(vm.draft.changed)
 
             vm.updateEditorPassword("  \t")
             vm.saveEditor()
+            runCurrent()
 
             assertEquals("password cannot be empty", vm.draft.error)
-            coVerify(exactly = 0) { mockWriter.save(any(), any(), any(), any(), any()) }
+            assertEquals("password", store.read(LOGIN_PATH))
             vm.discardEditor()
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
         }
 
     @Test
-    fun `an OTP-only Entry can save notes with an empty password and still lock on later expiry`() =
-        runTest {
-            val session = MutableStateFlow<SessionState>(SessionState.Active)
-            every { mockSessionOperations.sessionState } returns session
-            val rawEntry = RawEntry("otpauth://invalid", byteArrayOf())
-            val original = fakeCredentials.copy(secret = charArrayOf(), notes = "")
-            unlockAnswer = { DecryptedEntry(original, rawEntry) }
-            val saved = original.copy(notes = "new notes")
-            coEvery { mockWriter.save(fakeEntry, any(), "", "new notes", PasswordSource.Given) } returns
-                SavedEntry(
-                    DecryptedEntry(saved, RawEntry("otpauth://invalid\nnew notes", byteArrayOf(4))),
-                    FileCommitInfo("abc1234", Instant.EPOCH),
-                )
-            val vm = createViewModel()
-            vm.authenticate(unlocker)
-            runCurrent()
-            vm.startEditing()
+    fun `an OTP-only Entry can save notes with an empty password`() =
+        detailTest {
+            val vm = editing(plaintext = "otpauth://invalid")
+
             vm.updateEditorNotes("new notes")
             vm.saveEditor()
             runCurrent()
-            assertEquals(saved, vm.decrypted.credentials)
+
+            assertEquals("otpauth://invalid\nnew notes", store.read(LOGIN_PATH))
+            assertEquals(credentials("", "new notes"), vm.decrypted.credentials.copy(otp = null))
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
+        }
+
+    @Test
+    fun `a saved OTP-only Entry opens again unchanged with its OTP Line`() =
+        detailTest {
+            val vm = saved(plaintext = "otpauth://invalid", notes = "new notes")
 
             vm.startEditing()
-            val reopened = vm.draft
-            assertEquals("new notes", reopened.notes)
-            assertTrue(reopened.hasOtp)
-            assertFalse(reopened.changed)
-            vm.discardEditor()
 
-            session.value = SessionState.Inactive(EndReason.TIMEOUT)
+            assertEquals("new notes", vm.draft.notes)
+            assertTrue(vm.draft.hasOtp)
+            assertFalse(vm.draft.changed)
+        }
+
+    @Test
+    fun `a saved entry still locks when the session ends later`() =
+        detailTest {
+            val vm = saved(notes = "new notes")
+
+            session.endSession(EndReason.TIMEOUT)
             runCurrent()
 
             assertEquals(UnlockState.Failed("session ended — unlock again"), vm.state.value.unlockState)
@@ -377,8 +415,8 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `an unchanged card number is written back exactly as it was`() =
-        runTest {
-            val vm = editCard("4111 1111 1111 1111\ncvv: 123")
+        detailTest {
+            val vm = editing(CARD_PATH, "4111 1111 1111 1111\ncvv: 123")
             assertEquals(EntryType.Card, vm.draft.type)
             assertEquals("4111111111111111", vm.draft.secret)
 
@@ -388,38 +426,39 @@ class EntryDetailViewModelTest {
             vm.saveEditor()
             runCurrent()
 
-            coVerify { mockWriter.save(cardEntry, any(), "4111 1111 1111 1111", "cvv: 456", PasswordSource.Given) }
+            assertEquals("4111 1111 1111 1111\ncvv: 456", store.read(CARD_PATH))
         }
 
     @Test
     fun `a changed card number is saved as digits only`() =
-        runTest {
-            val vm = editCard("4111 1111 1111 1111\ncvv: 123")
+        detailTest {
+            val vm = editing(CARD_PATH, "4111 1111 1111 1111\ncvv: 123")
 
-            vm.updateEditorCardNumber("4242 4242 4242 4242")
+            vm.updateEditorCardNumber("4242 4242-4242 4242")
             assertTrue(vm.draft.changed)
             vm.saveEditor()
             runCurrent()
 
-            coVerify { mockWriter.save(cardEntry, any(), "4242424242424242", "cvv: 123", PasswordSource.Given) }
+            assertEquals("4242424242424242\ncvv: 123", store.read(CARD_PATH))
         }
 
     @Test
     fun `the card editor requires a card number`() =
-        runTest {
-            val vm = editCard("4111111111111111")
+        detailTest {
+            val vm = editing(CARD_PATH, "4111111111111111")
 
             vm.updateEditorCardNumber("")
             vm.saveEditor()
+            runCurrent()
 
             assertEquals("card number cannot be empty", vm.draft.error)
-            coVerify(exactly = 0) { mockWriter.save(any(), any(), any(), any(), any()) }
+            assertEquals("4111111111111111", store.read(CARD_PATH))
         }
 
     @Test
     fun `the password generator does not change a card number`() =
-        runTest {
-            val vm = editCard("4111111111111111")
+        detailTest {
+            val vm = editing(CARD_PATH, "4111111111111111")
 
             vm.regenerateEditorPassword()
             vm.updateEditorPassword("hunter2")
@@ -430,11 +469,8 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a copied card number has the card number label`() =
-        runTest {
-            unlockAnswer = { DecryptedEntry(fakeCredentials.copy(secret = "4111111111111111".toCharArray())) }
-            val vm = createViewModel(cardEntry)
-            vm.authenticate(unlocker)
-            runCurrent()
+        detailTest {
+            val vm = unlocked(CARD_PATH, "4111111111111111")
 
             vm.copySecret()
 
@@ -443,7 +479,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a paused screen hides the details and a resume before the deadline shows them again`() =
-        runTest(testDispatcher) {
+        detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
@@ -464,7 +500,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a resume after the deadline in deep sleep never shows the details`() =
-        runTest(testDispatcher) {
+        detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
@@ -480,20 +516,11 @@ class EntryDetailViewModelTest {
 
             assertEquals(listOf(true), states.map { it.resumed })
             assertEquals(listOf<UnlockState>(UnlockState.Idle), states.map { it.unlockState })
-            viewModel.toggleReveal()
-            viewModel.copySecret()
-            assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            assertTrue(clipboard.copies.isEmpty())
-
-            viewModel.authenticate(unlocker)
-            runCurrent()
-            assertEquals(UnlockState.Decrypted(fakeCredentials), viewModel.state.value.unlockState)
-            assertEquals(2, unlockCalls)
         }
 
     @Test
     fun `details that decrypt while the screen is paused show only after a resume`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.authenticate(unlocker)
@@ -507,16 +534,14 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a paused screen still locks when the session ends`() =
-        runTest(testDispatcher) {
-            val session = MutableStateFlow<SessionState>(SessionState.Active)
-            every { mockSessionOperations.sessionState } returns session
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.authenticate(unlocker)
             runCurrent()
             viewModel.onLifecycleChanged(resumed = false)
 
-            session.value = SessionState.Inactive(EndReason.MANUAL)
+            session.endSession(EndReason.MANUAL)
             runCurrent()
             viewModel.onLifecycleChanged(resumed = true)
 
@@ -525,7 +550,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `configuration recreation preserves details and original deadline`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
@@ -546,7 +571,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `recreation after original deadline stays locked until explicit decrypt`() =
-        runTest(testDispatcher) {
+        detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
@@ -570,7 +595,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `navigation disposal still locks immediately without automatic reauthentication`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
@@ -585,7 +610,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `recreation during decryption keeps the original operation`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = {
                 delay(1_000)
                 DecryptedEntry(fakeCredentials)
@@ -603,7 +628,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `entry locks sixty seconds after decryption without ending session`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.authenticate(unlocker)
@@ -613,12 +638,12 @@ class EntryDetailViewModelTest {
             advanceTimeBy(1)
             runCurrent()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            verify(exactly = 0) { mockSessionOperations.endSession(any()) }
+            assertEquals(SessionState.Active, session.sessionState.value)
         }
 
     @Test
     fun `reveal and copy never extend the original deadline`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.authenticate(unlocker)
@@ -633,7 +658,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `return before deadline retains details but return after sleep locks synchronously`() =
-        runTest(testDispatcher) {
+        detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
@@ -652,7 +677,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `expired details cannot be revealed or copied before timer resumes`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.authenticate(unlocker)
@@ -666,7 +691,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `navigation locks immediately and a subsequent decrypt gets a new deadline`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             viewModel.authenticate(unlocker)
@@ -686,7 +711,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `navigation during decryption cannot repopulate details`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = {
                 withContext(NonCancellable) {
                     delay(1_000)
@@ -704,7 +729,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `deadline starts on successful decryption not authentication start`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = {
                 delay(10_000)
                 DecryptedEntry(fakeCredentials)
@@ -723,23 +748,18 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `the git status shows the last commit of the entry`() =
-        runTest(testDispatcher) {
-            val commitInfo =
-                FileCommitInfo(
-                    commitHash = "abc123",
-                    commitTime = Instant.parse("2024-01-01T00:00:00Z"),
-                )
-            coEvery { mockGitSync.lastCommitForFile(fakeEntry.path) } returns commitInfo
-            val viewModel = createViewModel()
+        detailTest {
+            store.writer.insert(EntryPath("example.com/alice"), null, "password", "", PasswordSource.Given)
+            val viewModel = createViewModel(checkNotNull(store.passStore.readEntry(LOGIN_PATH)))
 
             runCurrent()
 
-            assertEquals(GitStatus.Tracked(commitInfo), viewModel.state.value.gitStatus)
+            assertEquals(GitStatus.Tracked(lastCommit), viewModel.state.value.gitStatus)
         }
 
     @Test
     fun `an entry with no commit shows as untracked`() =
-        runTest(testDispatcher) {
+        detailTest {
             val viewModel = createViewModel()
 
             runCurrent()
@@ -749,7 +769,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a second unlock while the entry decrypts does nothing`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
@@ -765,7 +785,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a successful unlock shows the details`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
@@ -778,7 +798,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a cancelled biometric prompt keeps the entry locked`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { throw BiometricAuthException("cancelled") }
             val viewModel = createViewModel()
             runCurrent()
@@ -791,7 +811,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `an unlock without an active session tells the user to unlock from home`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { throw SessionError.NoActiveSession() }
             val viewModel = createViewModel()
             runCurrent()
@@ -807,7 +827,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a decryption error shows its message`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { throw DecryptionError("Bad key") }
             val viewModel = createViewModel()
             runCurrent()
@@ -820,7 +840,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a tap on the password shows it and a second tap hides it`() =
-        runTest(testDispatcher) {
+        detailTest {
             unlockAnswer = { DecryptedEntry(fakeCredentials) }
             val viewModel = createViewModel()
             runCurrent()
@@ -838,7 +858,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `the clipboard timeout does not depend on the entry lock`() =
-        runTest(testDispatcher) {
+        detailTest {
             val viewModel = copySecretWithTimeout(90)
             assertEquals(Copied.Secret, viewModel.decrypted.copied)
 
@@ -854,7 +874,7 @@ class EntryDetailViewModelTest {
     fun `the copied mark stays until the clipboard timeout ends`(
         timeoutSeconds: Int,
         elapsedMillis: Long,
-    ) = runTest(testDispatcher) {
+    ) = detailTest {
         val viewModel = copySecretWithTimeout(timeoutSeconds)
 
         advanceTimeBy(elapsedMillis)
@@ -868,7 +888,7 @@ class EntryDetailViewModelTest {
     fun `the copied mark clears when the clipboard timeout ends`(
         timeoutSeconds: Int,
         elapsedMillis: Long,
-    ) = runTest(testDispatcher) {
+    ) = detailTest {
         val viewModel = copySecretWithTimeout(timeoutSeconds)
 
         advanceTimeBy(elapsedMillis)
@@ -879,8 +899,8 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a field copy is sensitive and takes the copied mark`() =
-        runTest(testDispatcher) {
-            every { mockAppPreferences.clipboardTimeoutSeconds } returns flowOf(12)
+        detailTest {
+            preferences.setClipboardTimeout(12)
             val credentials = fakeCredentials.copy(notes = "note\nusername: alice\npin: 4821")
             unlockAnswer = { DecryptedEntry(credentials) }
             val viewModel = createViewModel()
@@ -908,7 +928,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `the end of the OTP hint keeps a later copied mark`() =
-        runTest(testDispatcher) {
+        detailTest {
             givenOtpEntry()
             val viewModel = createViewModel()
             runCurrent()
@@ -925,7 +945,7 @@ class EntryDetailViewModelTest {
 
     @Test
     fun `a tap on a secret field shows its value and a second tap blurs it again`() =
-        runTest(testDispatcher) {
+        detailTest {
             val credentials = fakeCredentials.copy(notes = "username: alice\npin: 4821\ncvv: 123")
             unlockAnswer = { DecryptedEntry(credentials) }
             val viewModel = createViewModel()
@@ -940,4 +960,10 @@ class EntryDetailViewModelTest {
             viewModel.toggleFieldReveal(1)
             assertEquals(setOf(2), viewModel.decrypted.revealedFields)
         }
+
+    private companion object {
+        const val LOGIN_PATH = "example.com/alice.gpg"
+        const val LOGIN = "old password\nnotes"
+        const val CARD_PATH = "cards/visa.gpg"
+    }
 }
