@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
+import com.zangetsu101.pass.gitsync.ContextRepositoryLocation
 import com.zangetsu101.pass.gitsync.GitSync
 import com.zangetsu101.pass.gitsync.SyncResult
 import com.zangetsu101.pass.gitsync.SyncState
@@ -51,7 +52,7 @@ class EntryBrowserSearchTest {
         repoDir = File(context.filesDir, "repo")
         repoDir.deleteRecursively()
         repoDir.mkdirs()
-        store = PassStoreImpl(context)
+        store = PassStoreImpl(ContextRepositoryLocation(context), testDispatcher)
         val prefsFile = File(context.filesDir, "browser_search_test.preferences_pb").apply { delete() }
         preferences = AppPreferences(PreferenceDataStoreFactory.create { prefsFile })
         every { gitSync.syncState } returns MutableStateFlow(SyncState())
@@ -71,7 +72,7 @@ class EntryBrowserSearchTest {
             createGpgFile("bank.com/bob.gpg")
             store.buildIndex()
 
-            val vm = EntryBrowserViewModel("example", store, gitSync, preferences)
+            val vm = EntryBrowserViewModel("example", store, gitSync, preferences, testDispatcher)
             advanceUntilIdle()
             assertEquals("example", vm.state.value.searchQuery)
             assertEquals(

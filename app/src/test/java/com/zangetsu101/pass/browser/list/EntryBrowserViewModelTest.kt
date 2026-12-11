@@ -71,6 +71,7 @@ class EntryBrowserViewModelTest {
             passStore = passStore,
             gitSync = gitSync,
             appPreferences = appPreferences,
+            ioDispatcher = testDispatcher,
         )
 
     @Test

@@ -14,6 +14,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -59,7 +60,7 @@ class EntryWriterTest {
             }
             coEvery { git.push() } throws IllegalStateException("read-only remote")
             coEvery { store.buildIndex() } returns listOf(entry)
-            val writer = EntryWriter(mockk(), git, store, keyStore, backgroundScope)
+            val writer = EntryWriter({ root }, git, store, keyStore, backgroundScope, Dispatchers.IO)
 
             val saved = writer.save(entry, source, "newpassword", "", PasswordSource.Given)
             withTimeout(1_000) { writer.pushFailures.first() }
@@ -80,7 +81,7 @@ class EntryWriterTest {
             coEvery { git.commitInsert(any(), any(), any()) } returns FileCommitInfo("abc1234", Instant.EPOCH)
             coEvery { git.push() } returns Unit
             coEvery { store.buildIndex() } returns emptyList()
-            val writer = EntryWriter(mockk(), git, store, mockk(), backgroundScope)
+            val writer = EntryWriter({ root }, git, store, mockk(), backgroundScope, Dispatchers.IO)
 
             writer.insert(EntryPath("dev/github"), null, "password", "", PasswordSource.Generated)
 
@@ -99,7 +100,7 @@ class EntryWriterTest {
             }
             val appScope = CoroutineScope(coroutineContext + SupervisorJob())
             try {
-                val writer = EntryWriter(mockk(), git, mockk(), mockk(), appScope)
+                val writer = EntryWriter({ root }, git, mockk(), mockk(), appScope, Dispatchers.IO)
 
                 val error = runCatching { writer.save(entry, source, "newpassword", "", PasswordSource.Given) }.exceptionOrNull()
 

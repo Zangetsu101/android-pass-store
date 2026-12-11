@@ -10,6 +10,7 @@ import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.InsertPathCheck
+import com.zangetsu101.pass.passstore.InsertPathChecker
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.passstore.PasswordSource
@@ -101,7 +102,16 @@ class NewEntryViewModelTest {
         initialPath: String = "",
         savedState: SavedStateHandle = SavedStateHandle(),
         policy: CreateEntryPolicy = CreateEntryPolicy.Browser,
-    ) = NewEntryViewModel(initialPath, savedState, clipboard, writer, passStore, preferences, policy)
+    ) = NewEntryViewModel(
+        initialPath,
+        savedState,
+        clipboard,
+        writer,
+        InsertPathChecker(writer::checkInsertPath),
+        passStore,
+        preferences,
+        policy,
+    )
 
     private fun entry(path: String) =
         PassEntry("$path.gpg", domain = null, username = path.substringAfterLast('/'), encryptedFile = File(path))

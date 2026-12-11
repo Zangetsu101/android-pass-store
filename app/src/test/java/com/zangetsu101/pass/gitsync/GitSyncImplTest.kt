@@ -16,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
@@ -131,10 +132,10 @@ class GitSyncImplTest {
             val keyStore = mockk<GpgKeyStore>()
             every { keyStore.publicKeySource() } returns
                 PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
-            val store = PassStoreImpl(context)
+            val store = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO)
             store.buildIndex()
             coroutineScope {
-                val writer = EntryWriter(context, gitSync, store, keyStore, this)
+                val writer = EntryWriter(ContextRepositoryLocation(context), gitSync, store, keyStore, this, Dispatchers.IO)
                 for (path in listOf(privatePath, sharedPath)) {
                     val entry = store.index.value.single { it.path == path }
                     writer.delete(entry, entry.encryptedFile.readBytes().ciphertextDigest())
@@ -245,7 +246,7 @@ class GitSyncImplTest {
                 assertEquals(null, git.repository.resolve("HEAD:unrelated.gpg"))
             }
             Git.open(customDir).use { assertTrue("unrelated.gpg" in it.status().call().added) }
-            val indexedEntry = PassStoreImpl(context).buildIndex().first { it.path == path }
+            val indexedEntry = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO).buildIndex().first { it.path == path }
             assertEquals(File(customDir, path), indexedEntry.encryptedFile)
         }
 
@@ -263,7 +264,7 @@ class GitSyncImplTest {
             val keyStore = mockk<GpgKeyStore>()
             every { keyStore.publicKeySource() } returns
                 PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
-            val writer = EntryWriter(context, gitSync, mockk(), keyStore, this)
+            val writer = EntryWriter(ContextRepositoryLocation(context), gitSync, mockk(), keyStore, this, Dispatchers.IO)
 
             assertEquals(InsertPathCheck.Available, writer.checkInsertPath(EntryPath("web/github.com/bob")))
             val existing = writer.checkInsertPath(EntryPath("web/github.com/alice"))

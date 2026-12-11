@@ -14,6 +14,7 @@ import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.InsertPathCheck
+import com.zangetsu101.pass.passstore.InsertPathChecker
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.preferences.AppPreferences
@@ -44,6 +45,7 @@ internal class NewEntryViewModel
         savedState: SavedStateHandle,
         private val clipboard: SecretClipboard,
         private val writer: EntryWriter,
+        private val pathChecker: InsertPathChecker,
         passStore: PassStore,
         private val preferences: AppPreferences,
         @Assisted policy: CreateEntryPolicy,
@@ -98,7 +100,7 @@ internal class NewEntryViewModel
                         emit { PathCheck() }
                     } else {
                         emit { last -> last.copy(pending = true) }
-                        val result = writer.checkInsertPath(path)
+                        val result = pathChecker.checkInsertPath(path)
                         emit { PathCheck(CheckedPath(path, result)) }
                     }
                 }.scan(PathCheck()) { last, update -> update(last) }
