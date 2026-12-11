@@ -4,7 +4,6 @@ package com.zangetsu101.pass.browser.editor
 import com.zangetsu101.pass.passstore.PasswordSource
 import org.junit.jupiter.api.Assertions.assertEquals
 
-/** The preview and the save must agree, so a test checks the three parts of a plan together. */
 internal fun assertPlan(
     plan: SavePlan,
     command: String,

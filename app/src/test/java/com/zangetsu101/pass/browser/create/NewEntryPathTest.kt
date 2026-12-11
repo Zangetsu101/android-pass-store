@@ -2,12 +2,13 @@
 package com.zangetsu101.pass.browser.create
 
 import com.zangetsu101.pass.passstore.EntryPath
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.MethodSource
 
 class NewEntryPathTest {
     @Test
@@ -17,38 +18,33 @@ class NewEntryPathTest {
         assertNull(path.error)
     }
 
-    @Test
-    fun `entry paths reject invalid segments and Windows characters`() {
-        val invalid =
-            listOf(
-                "",
-                "/email",
-                "email/",
-                "email//gmail",
-                ".",
-                "..",
-                "email/../gmail",
-                ".hidden",
-                "email/.hidden",
-                "email.gpg",
-                "NUL",
-                "work/com1.txt",
-                "work/LPT¹",
-                "dev./alice",
-                "dev /alice",
-            )
-        for (path in invalid + "\\:*?\"<>|".map { "email${it}gmail" }) {
-            assertNotNull(path, EntryPath(path).error)
-        }
+    @ParameterizedTest(name = "\"{0}\" -> {1}")
+    @MethodSource("invalidPaths")
+    fun `an invalid entry path shows its error`(
+        path: String,
+        error: String,
+    ) {
+        assertEquals(error, EntryPath(path).error)
     }
 
-    @Test
-    fun `a path is in a Card Folder when a folder in it is named cards or credit-cards`() {
-        val inCardFolder = listOf("cards/visa", "credit-cards/visa", "finance/cards/visa/daily", "cards/cards/visa")
-        val outside = listOf("cards", "credit-cards", "Cards/visa", "my-cards/visa", "dev/github.com/alice", "card/visa")
-        for (path in inCardFolder) assertTrue(path, EntryPath(path).inCardFolder)
-        for (path in outside) assertFalse(path, EntryPath(path).inCardFolder)
-        assertNull(EntryPath("cards/visa").error)
+    @ParameterizedTest(name = "{0} -> {1}")
+    @CsvSource(
+        "cards/visa, true",
+        "credit-cards/visa, true",
+        "finance/cards/visa/daily, true",
+        "cards/cards/visa, true",
+        "cards, false",
+        "credit-cards, false",
+        "Cards/visa, false",
+        "my-cards/visa, false",
+        "dev/github.com/alice, false",
+        "card/visa, false",
+    )
+    fun `a path is in a Card Folder when a folder in it is named cards or credit-cards`(
+        path: String,
+        inCardFolder: Boolean,
+    ) {
+        assertEquals(inCardFolder, EntryPath(path).inCardFolder)
     }
 
     @Test
@@ -80,5 +76,36 @@ class NewEntryPathTest {
         assertEquals("new entry · 3 in store", index.hint(EntryPath("mail")))
         assertEquals(listOf("github.com", "gitlab.com"), index.suggestions(EntryPath("IT")).map { it.path })
         assertEquals(emptyList<PathSuggestion>(), index.suggestions(EntryPath("g")))
+    }
+
+    companion object {
+        @JvmStatic
+        fun invalidPaths() =
+            listOf(
+                Arguments.of("", "enter an entry path"),
+                Arguments.of("/email", "path has an empty segment"),
+                Arguments.of("email/", "path has an empty segment"),
+                Arguments.of("email//gmail", "path has an empty segment"),
+                Arguments.of(".", "a path segment cannot start with a dot"),
+                Arguments.of("..", "a path segment cannot start with a dot"),
+                Arguments.of("email/../gmail", "a path segment cannot start with a dot"),
+                Arguments.of(".hidden", "a path segment cannot start with a dot"),
+                Arguments.of("email/.hidden", "a path segment cannot start with a dot"),
+                Arguments.of("email.gpg", "leave off the .gpg extension"),
+                Arguments.of("email\\gmail", "path has an invalid character"),
+                Arguments.of("email:gmail", "path has an invalid character"),
+                Arguments.of("email*gmail", "path has an invalid character"),
+                Arguments.of("email?gmail", "path has an invalid character"),
+                Arguments.of("email\"gmail", "path has an invalid character"),
+                Arguments.of("email<gmail", "path has an invalid character"),
+                Arguments.of("email>gmail", "path has an invalid character"),
+                Arguments.of("email|gmail", "path has an invalid character"),
+                Arguments.of("email\tgmail", "path has an invalid character"),
+                Arguments.of("NUL", "path uses a name reserved by Windows"),
+                Arguments.of("work/com1.txt", "path uses a name reserved by Windows"),
+                Arguments.of("work/LPT¹", "path uses a name reserved by Windows"),
+                Arguments.of("dev./alice", "a folder name cannot end with a space or dot"),
+                Arguments.of("dev /alice", "a folder name cannot end with a space or dot"),
+            )
     }
 }

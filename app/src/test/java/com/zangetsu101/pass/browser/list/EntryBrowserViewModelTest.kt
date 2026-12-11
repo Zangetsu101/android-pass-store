@@ -74,7 +74,7 @@ class EntryBrowserViewModelTest {
         )
 
     @Test
-    fun `init - defaultViewTree pref reflected in state`() =
+    fun `the list opens in the view that the preference sets`() =
         runTest(testDispatcher) {
             every { appPreferences.defaultViewTree } returns flowOf(false)
             val vm = createViewModel()
@@ -83,7 +83,7 @@ class EntryBrowserViewModelTest {
         }
 
     @Test
-    fun `init - passStore index updates state entries`() =
+    fun `the list shows the entries in the store index`() =
         runTest(testDispatcher) {
             every { passStore.index } returns MutableStateFlow(listOf(fakeEntry))
             val vm = createViewModel()
@@ -92,11 +92,12 @@ class EntryBrowserViewModelTest {
         }
 
     @Test
-    fun `toggleView flips treeView and clears collapsedDirs`() =
+    fun `a switch of the view expands all folders`() =
         runTest(testDispatcher) {
+            every { appPreferences.defaultViewTree } returns flowOf(true)
             val vm = createViewModel()
             advanceUntilIdle()
-            assertTrue(vm.state.value.treeView) // defaultViewTree = true from setUp
+            assertTrue(vm.state.value.treeView)
 
             vm.toggleDir("dir/a")
             assertEquals(setOf("dir/a"), vm.state.value.collapsedDirs)
@@ -108,7 +109,7 @@ class EntryBrowserViewModelTest {
         }
 
     @Test
-    fun `toggleDir adds on first call and removes on second`() =
+    fun `a second tap on a folder expands it again`() =
         runTest(testDispatcher) {
             val vm = createViewModel()
             vm.toggleDir("subdir")
@@ -118,7 +119,7 @@ class EntryBrowserViewModelTest {
         }
 
     @Test
-    fun `sync sets syncing true then false and calls the sync operation`() =
+    fun `a sync shows the busy state until it ends`() =
         runTest(testDispatcher) {
             val vm = createViewModel()
             advanceUntilIdle()
@@ -154,15 +155,27 @@ class EntryBrowserViewModelTest {
     @Test
     fun `a failed sync clears the busy state and refreshes the index`() =
         runTest(testDispatcher) {
+            val index = MutableStateFlow(emptyList<PassEntry>())
+            var entriesOnDisk = emptyList<PassEntry>()
+            val initialBuild = CompletableDeferred<Unit>()
+            every { passStore.index } returns index
+            coEvery { passStore.buildIndex() } coAnswers {
+                index.value = entriesOnDisk
+                initialBuild.complete(Unit)
+                entriesOnDisk
+            }
             coEvery { gitSync.sync() } throws SyncError.RemoteUnreachable()
 
             val vm = createViewModel()
+            initialBuild.await()
             advanceUntilIdle()
+            assertEquals(emptyList<PassEntry>(), vm.state.value.entries)
 
+            entriesOnDisk = listOf(fakeEntry)
             vm.sync()
             advanceUntilIdle()
 
             assertFalse(vm.state.value.syncing)
-            coVerify(exactly = 2) { passStore.buildIndex() }
+            assertEquals(listOf(fakeEntry), vm.state.value.entries)
         }
 }
