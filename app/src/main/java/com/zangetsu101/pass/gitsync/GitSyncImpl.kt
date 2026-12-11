@@ -67,6 +67,7 @@ private val GITHUB_HOST_FINGERPRINTS =
     )
 
 internal val Context.gitSyncDataStore by preferencesDataStore("git_sync")
+private const val PUSH_REJECTED_MESSAGE = "the remote rejected the push. check that your ssh key has write access and try again."
 private val KEY_LAST_SYNC = longPreferencesKey("last_sync_epoch_ms")
 private val KEY_REMOTE_URL = stringPreferencesKey("remote_url")
 private val KEY_REPO_PATH = stringPreferencesKey("repo_path")
@@ -294,7 +295,7 @@ class GitSyncImpl
                     when {
                         message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true) -> {
                             SyncError.RecoveryFailure(
-                                "the remote rejected the push. check that your ssh key has write access and try again.",
+                                PUSH_REJECTED_MESSAGE,
                             )
                         }
 
@@ -606,7 +607,7 @@ class GitSyncImpl
                     it.status != RemoteRefUpdate.Status.OK && it.status != RemoteRefUpdate.Status.UP_TO_DATE
                 }
             ) {
-                throw SyncError.RecoveryFailure("the remote rejected the push. check that your ssh key has write access and try again.")
+                throw SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
             }
         }
 
