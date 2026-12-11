@@ -25,7 +25,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -123,7 +122,7 @@ class SessionStartViewModelTest {
             viewModel.setPassphrase("correct-passphrase")
 
             viewModel.state.test {
-                awaitItem() // current state with passphrase set
+                awaitItem()
 
                 viewModel.submit()
 
@@ -150,7 +149,7 @@ class SessionStartViewModelTest {
             viewModel.setPassphrase("wrong-passphrase")
 
             viewModel.state.test {
-                awaitItem() // current state with passphrase set
+                awaitItem()
 
                 viewModel.submit()
 
@@ -162,7 +161,7 @@ class SessionStartViewModelTest {
 
                 val error = awaitItem()
                 assertFalse(error.loading)
-                assertNotNull(error.error)
+                assertEquals("Wrong passphrase", error.error)
 
                 cancelAndIgnoreRemainingEvents()
             }

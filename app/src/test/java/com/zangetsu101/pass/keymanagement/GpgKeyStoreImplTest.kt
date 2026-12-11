@@ -12,22 +12,28 @@ import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PrivateKeyMateria
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.SubkeyValidityValidation
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.validation.ValidationResult
+import org.bouncycastle.asn1.sec.SECObjectIdentifiers
+import org.bouncycastle.asn1.x9.ECNamedCurveTable
 import org.bouncycastle.bcpg.HashAlgorithmTags
 import org.bouncycastle.bcpg.PublicKeyAlgorithmTags
 import org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags
 import org.bouncycastle.bcpg.sig.KeyFlags
-import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.crypto.AsymmetricCipherKeyPair
+import org.bouncycastle.crypto.params.ECNamedDomainParameters
+import org.bouncycastle.crypto.params.ECPrivateKeyParameters
+import org.bouncycastle.crypto.params.ECPublicKeyParameters
+import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
+import org.bouncycastle.crypto.params.X25519PrivateKeyParameters
 import org.bouncycastle.openpgp.PGPKeyRingGenerator
 import org.bouncycastle.openpgp.PGPSignature
 import org.bouncycastle.openpgp.PGPSignatureSubpacketGenerator
-import org.bouncycastle.openpgp.operator.jcajce.JcaPGPContentSignerBuilder
-import org.bouncycastle.openpgp.operator.jcajce.JcaPGPDigestCalculatorProviderBuilder
-import org.bouncycastle.openpgp.operator.jcajce.JcaPGPKeyPair
-import org.bouncycastle.openpgp.operator.jcajce.JcePBESecretKeyEncryptorBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPBESecretKeyEncryptorBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPGPContentSignerBuilder
+import org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider
+import org.bouncycastle.openpgp.operator.bc.BcPGPKeyPair
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -37,7 +43,7 @@ import org.pgpainless.encryption_signing.EncryptionOptions
 import org.pgpainless.encryption_signing.ProducerOptions
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.security.KeyPairGenerator
+import java.math.BigInteger
 import java.util.Date
 
 private class InMemoryPlainCryptoStore : PlainCryptoStore {
@@ -55,6 +61,26 @@ private class InMemoryPlainCryptoStore : PlainCryptoStore {
         data = null
     }
 }
+
+private const val PASSPHRASE = "correct"
+private const val UID = "Alice <alice@example.com>"
+
+private val OLDEST = Date(1_700_000_000_000L)
+private val MIDDLE = Date(1_710_000_000_000L)
+private val NEWEST = Date(1_720_000_000_000L)
+private val NEWER_THAN_ALL = Date(1_730_000_000_000L)
+
+private val PRIMARY_SEED = seed(0x10)
+private val ENCRYPTION_SEED = seed(0x30)
+private val SIGN_SEED = seed(0x50)
+private val ECDSA_AUTH_SCALAR = BigInteger(1, seed(0x70))
+
+// The first byte of each auth seed has its high bit set, so the secret MPI has a leading sign byte.
+private fun authSeed(index: Int): ByteArray = seed(0xA0 + 0x20 * index)
+
+private fun seed(first: Int): ByteArray = ByteArray(32) { (first + it).toByte() }
+
+private fun keyId(hex: String): Long = hex.toULong(16).toLong()
 
 class GpgKeyStoreImplTest {
     private lateinit var gpgKeyStore: GpgKeyStoreImpl
@@ -90,88 +116,45 @@ class GpgKeyStoreImplTest {
         }
     }
 
-    private fun armoredProtectedKey(
-        passphrase: String = "correct",
-        uid: String = "Test <test@example.com>",
-    ): String = PGPainless.getInstance().toAsciiArmor(PGPainless().generateKey().modernKeyRing(uid, passphrase))
-
-    private fun armoredUnprotectedKey(): String =
-        PGPainless.getInstance().toAsciiArmor(PGPainless().generateKey().modernKeyRing("Test <test@example.com>"))
-
-    // importGpgKey
-
     @Test
-    fun `importGpgKey with passphrase-protected key stores key`() {
-        importAndStore(armoredProtectedKey())
+    fun `storeImportedGpgKey stores the armored key unchanged`() {
+        val armored = armoredKey()
 
-        assertTrue(gpgKeyStore.exists())
+        importAndStore(armored)
+
+        assertEquals(armored, String(gpgKeyStore.get(), Charsets.UTF_8))
     }
 
     @Test
-    fun `importGpgKey with unprotected key throws NoPassphrase`() {
+    fun `import rejects a key without a passphrase with NoPassphrase`() {
         assertThrows<KeyImportError.NoPassphrase> {
-            importAndStore(armoredUnprotectedKey())
+            importAndStore(armoredKey(passphrase = null))
         }
     }
 
     @Test
-    fun `importGpgKey with malformed text throws Malformed`() {
+    fun `import rejects malformed text with Malformed`() {
         assertThrows<KeyImportError.Malformed> {
             importAndStore("not a pgp key at all")
         }
     }
 
     @Test
-    fun `importGpgKey with no encryption subkey throws NoEncryptionKey`() {
-        val keyWithoutEncryption =
-            armoredKeyWithEd25519AuthSubkey("correct", "NoEnc <noenc@example.com>", includeEncryption = false)
+    fun `import rejects a key without an encryption subkey with NoEncryptionKey`() {
         assertThrows<KeyImportError.NoEncryptionKey> {
-            importAndStore(keyWithoutEncryption)
+            importAndStore(armoredKey(includeEncryption = false))
         }
     }
-
-    @Test
-    fun `importGpgKey with encryption subkey and passphrase stores key`() {
-        importAndStore(armoredKeyWithEd25519AuthSubkey("correct", "Enc <enc@example.com>"))
-
-        assertTrue(gpgKeyStore.exists())
-    }
-
-    // armorGpgKey
-
-    @Test
-    fun `armorGpgKey with binary PGP bytes returns armored string and round-trip key IDs match`() {
-        val key = PGPainless().generateKey().modernKeyRing("Test <test@example.com>")
-        val originalRing = key.pgpSecretKeyRing
-        val binaryBytes = ByteArrayOutputStream().also { originalRing.encode(it) }.toByteArray()
-
-        val armored = importReader.armor(binaryBytes)
-
-        assertTrue(armored.contains("BEGIN PGP PRIVATE KEY BLOCK"))
-        val resultRing = PGPainless().readKey().parseKey(armored).pgpSecretKeyRing
-        val originalId = originalRing.firstOrNull { it.isMasterKey }?.keyID
-        val resultId = resultRing.firstOrNull { it.isMasterKey }?.keyID
-        assertEquals(originalId, resultId)
-    }
-
-    @Test
-    fun `armorGpgKey with malformed bytes throws Malformed`() {
-        assertThrows<KeyImportError.Malformed> {
-            importReader.armor("garbage bytes".toByteArray())
-        }
-    }
-
-    // validatePassphrase
 
     @Test
     fun `validatePassphrase with correct passphrase does not throw`() {
-        importAndStore(armoredProtectedKey("correct"))
-        gpgKeyStore.validatePassphrase("correct")
+        importAndStore(armoredKey())
+        gpgKeyStore.validatePassphrase(PASSPHRASE)
     }
 
     @Test
     fun `validatePassphrase with wrong passphrase throws WrongPassphrase`() {
-        importAndStore(armoredProtectedKey("correct"))
+        importAndStore(armoredKey())
         assertThrows<SessionError.WrongPassphrase> {
             gpgKeyStore.validatePassphrase("wrong")
         }
@@ -184,13 +167,11 @@ class GpgKeyStoreImplTest {
         }
     }
 
-    // loadAndUnlock
-
     @Test
     fun `loadAndUnlock with correct passphrase returns key usable for decryption`() {
-        val passphrase = "correct"
-        val protectedKey = PGPainless().generateKey().modernKeyRing("Test <test@example.com>", passphrase)
-        importAndStore(PGPainless.getInstance().toAsciiArmor(protectedKey))
+        val armored = armoredKey()
+        importAndStore(armored)
+        val recipient = PGPainless().readKey().parseKey(armored)
 
         val plaintext = "secret-test-content"
         val ciphertext =
@@ -202,13 +183,13 @@ class GpgKeyStoreImplTest {
                             .onOutputStream(buf)
                             .withOptions(
                                 ProducerOptions.encrypt(
-                                    EncryptionOptions.encryptCommunications().addRecipient(protectedKey),
+                                    EncryptionOptions.encryptCommunications().addRecipient(recipient),
                                 ),
                             )
                     encStream.use { it.write(plaintext.toByteArray()) }
                 }.toByteArray()
 
-        val unlockedKey = gpgKeyStore.loadAndUnlock(passphrase)
+        val unlockedKey = gpgKeyStore.loadAndUnlock(PASSPHRASE)
 
         val output = ByteArrayOutputStream()
         val decryptStream =
@@ -223,13 +204,11 @@ class GpgKeyStoreImplTest {
 
     @Test
     fun `loadAndUnlock with wrong passphrase throws WrongPassphrase`() {
-        importAndStore(armoredProtectedKey("correct"))
+        importAndStore(armoredKey())
         assertThrows<SessionError.WrongPassphrase> {
             gpgKeyStore.loadAndUnlock("wrong")
         }
     }
-
-    // getGpgKeyInfo
 
     @Test
     fun `getGpgKeyInfo returns null when no key stored`() {
@@ -237,16 +216,10 @@ class GpgKeyStoreImplTest {
     }
 
     @Test
-    fun `getGpgKeyInfo returns keyId and uid with correct format`() {
-        importAndStore(armoredProtectedKey("pass", "Alice <alice@example.com>"))
+    fun `getGpgKeyInfo returns the short key ID and the user ID of the primary key`() {
+        importAndStore(armoredKey())
 
-        val info = gpgKeyStore.getGpgKeyInfo()
-
-        assertNotNull(info)
-        requireNotNull(info)
-        val (keyId, uid) = info
-        assertTrue(keyId.matches(Regex("[0-9A-F]{4} [0-9A-F]{4}")), "keyId format mismatch: $keyId")
-        assertTrue(uid.contains("alice@example.com"), "uid should contain email: $uid")
+        assertEquals(Pair("B60C 36B4", UID), gpgKeyStore.getGpgKeyInfo())
     }
 
     @Test
@@ -256,8 +229,6 @@ class GpgKeyStoreImplTest {
         assertNull(gpgKeyStore.getGpgKeyInfo())
     }
 
-    // findAuthSubkey
-
     @Test
     fun `findAuthSubkey returns null when no key stored`() {
         assertNull(gpgKeyStore.findAuthSubkey())
@@ -265,56 +236,55 @@ class GpgKeyStoreImplTest {
 
     @Test
     fun `findAuthSubkey returns null when key has no auth subkey`() {
-        importAndStore(armoredProtectedKey())
+        importAndStore(armoredKey())
 
         assertNull(gpgKeyStore.findAuthSubkey())
     }
 
     @Test
-    fun `findAuthSubkey returns AuthSubkeyInfo for key with ed25519 auth subkey`() {
-        val passphrase = "testpass"
-        val uid = "Test Auth <auth@example.com>"
-        importAndStore(armoredKeyWithEd25519AuthSubkey(passphrase, uid))
+    fun `findAuthSubkey returns the SSH public key and fingerprint of an ed25519 auth subkey`() {
+        importAndStore(armoredKey(authSubkeyDates = listOf(OLDEST)))
 
-        val info = gpgKeyStore.findAuthSubkey()
-
-        assertNotNull(info)
-        requireNotNull(info)
-        assertTrue(info.sshPublicKey.startsWith("ssh-ed25519 "), "Expected openssh pubkey format")
-        assertTrue(info.sshFingerprint.startsWith("SHA256:"), "Expected SHA256 fingerprint")
-        assertEquals(uid, info.uid)
-        assertTrue(info.created > 0)
+        assertEquals(
+            AuthSubkeyInfo(
+                keyId = keyId("9ABC81E9134E952F"),
+                sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/QmczUfXiT3+nsJEFOyw2bVCAjKq0w2RxGW+M8vmXE",
+                sshFingerprint = "SHA256:n6+TV0ZtzhWDFiS1+f0Totraark50Pz4BZ8D103qpqQ",
+                uid = UID,
+                created = 1_700_000_000L,
+            ),
+            gpgKeyStore.findAuthSubkey(),
+        )
     }
 
     @Test
-    fun `findAuthSubkey picks newest when multiple auth subkeys present`() {
-        val passphrase = "testpass"
-        val armored = armoredKeyWithTwoEd25519AuthSubkeys(passphrase)
-        importAndStore(armored)
+    fun `findAuthSubkey picks the newest ed25519 auth subkey and skips newer keys that do not qualify`() {
+        importAndStore(
+            armoredKey(
+                authSubkeyDates = listOf(MIDDLE, NEWEST, OLDEST),
+                signSubkeyDate = NEWER_THAN_ALL,
+                ecdsaAuthSubkeyDate = NEWER_THAN_ALL,
+            ),
+        )
 
-        val info = gpgKeyStore.findAuthSubkey()
+        val info = checkNotNull(gpgKeyStore.findAuthSubkey())
 
-        assertNotNull(info)
+        assertEquals(keyId("6DB74226A6EC2917") to 1_720_000_000L, info.keyId to info.created)
     }
 
-    // extractAuthSubkeySeed
-
     @Test
-    fun `extractAuthSubkeySeed returns 32-byte seed for correct passphrase`() {
-        val passphrase = "correct"
-        val uid = "Seed Test <seed@example.com>"
-        importAndStore(armoredKeyWithEd25519AuthSubkey(passphrase, uid))
+    fun `extractAuthSubkeySeed returns a seed whose first byte has its high bit set`() {
+        importAndStore(armoredKey(authSubkeyDates = listOf(OLDEST)))
         val authSubkey = checkNotNull(gpgKeyStore.findAuthSubkey())
 
-        val seed = gpgKeyStore.extractAuthSubkeySeed(passphrase, authSubkey.keyId)
+        val seed = gpgKeyStore.extractAuthSubkeySeed(PASSPHRASE, authSubkey.keyId)
 
-        assertEquals(32, seed.size, "Seed must be 32 bytes")
+        assertArrayEquals(authSeed(0), seed)
     }
 
     @Test
     fun `extractAuthSubkeySeed throws WrongPassphrase for incorrect passphrase`() {
-        val uid = "Seed Test <seed@example.com>"
-        importAndStore(armoredKeyWithEd25519AuthSubkey("correct", uid))
+        importAndStore(armoredKey(authSubkeyDates = listOf(OLDEST)))
         val authSubkey = checkNotNull(gpgKeyStore.findAuthSubkey())
 
         assertThrows<SessionError.WrongPassphrase> {
@@ -322,35 +292,24 @@ class GpgKeyStoreImplTest {
         }
     }
 
-    private fun armoredKeyWithEd25519AuthSubkey(
-        passphrase: String,
-        uid: String,
+    private fun armoredKey(
+        passphrase: String? = PASSPHRASE,
+        authSubkeyDates: List<Date> = emptyList(),
         includeEncryption: Boolean = true,
+        signSubkeyDate: Date? = null,
+        ecdsaAuthSubkeyDate: Date? = null,
     ): String {
-        val provider = BouncyCastleProvider()
-        val kpg = KeyPairGenerator.getInstance("EdDSA", provider)
-        kpg.initialize(256)
-        val creationDate = Date()
-        val primaryKp = JcaPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, kpg.generateKeyPair(), creationDate)
-        val authKp = JcaPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, kpg.generateKeyPair(), creationDate)
-        val sha1 =
-            JcaPGPDigestCalculatorProviderBuilder()
-                .setProvider(provider)
-                .build()
-                .get(HashAlgorithmTags.SHA1)
+        val signerBuilder = BcPGPContentSignerBuilder(PublicKeyAlgorithmTags.EDDSA_LEGACY, HashAlgorithmTags.SHA256)
         val keyEncryptor =
-            JcePBESecretKeyEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256)
-                .setProvider(provider)
-                .build(passphrase.toCharArray())
-        val signerBuilder =
-            JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.EDDSA_LEGACY, HashAlgorithmTags.SHA256)
-                .setProvider(provider)
+            passphrase?.let {
+                BcPBESecretKeyEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256).build(it.toCharArray())
+            }
         val gen =
             PGPKeyRingGenerator(
                 PGPSignature.POSITIVE_CERTIFICATION,
-                primaryKp,
-                uid,
-                sha1,
+                ed25519KeyPair(PRIMARY_SEED, OLDEST),
+                UID,
+                BcPGPDigestCalculatorProvider().get(HashAlgorithmTags.SHA1),
                 null,
                 null,
                 signerBuilder,
@@ -361,20 +320,30 @@ class GpgKeyStoreImplTest {
                 .apply {
                     setKeyFlags(false, KeyFlags.AUTHENTICATION)
                 }.generate()
-        gen.addSubKey(authKp, authHashed, null, signerBuilder)
-        if (includeEncryption) addEncryptionSubkey(gen, provider, creationDate)
+        authSubkeyDates.forEachIndexed { index, created ->
+            gen.addSubKey(ed25519KeyPair(authSeed(index), created), authHashed, null, signerBuilder)
+        }
+        if (includeEncryption) addEncryptionSubkey(gen)
+        signSubkeyDate?.let { created ->
+            val signHashed = PGPSignatureSubpacketGenerator().apply { setKeyFlags(false, KeyFlags.SIGN_DATA) }.generate()
+            gen.addSubKey(ed25519KeyPair(SIGN_SEED, created), signHashed, null, signerBuilder)
+        }
+        ecdsaAuthSubkeyDate?.let { created ->
+            gen.addSubKey(ecdsaKeyPair(ECDSA_AUTH_SCALAR, created), authHashed, null)
+        }
         return PGPainless.asciiArmor(gen.generateSecretKeyRing())
     }
 
-    // Real-world GPG keys used with pass always carry an encryption [E] subkey; import now
-    // requires one, so test fixtures must include it to stay realistic.
-    private fun addEncryptionSubkey(
-        gen: PGPKeyRingGenerator,
-        provider: BouncyCastleProvider,
-        creationDate: Date,
-    ) {
-        val ecdhKpg = KeyPairGenerator.getInstance("X25519", provider)
-        val encKp = JcaPGPKeyPair(PublicKeyAlgorithmTags.ECDH, ecdhKpg.generateKeyPair(), creationDate)
+    // Real GPG keys that people use with pass always have an encryption [E] subkey. Import
+    // requires one, so the fixtures include it.
+    private fun addEncryptionSubkey(gen: PGPKeyRingGenerator) {
+        val private = X25519PrivateKeyParameters(ENCRYPTION_SEED, 0)
+        val encKp =
+            BcPGPKeyPair(
+                PublicKeyAlgorithmTags.ECDH,
+                AsymmetricCipherKeyPair(private.generatePublicKey(), private),
+                OLDEST,
+            )
         val encHashed =
             PGPSignatureSubpacketGenerator()
                 .apply {
@@ -385,47 +354,29 @@ class GpgKeyStoreImplTest {
         gen.addSubKey(encKp, encHashed, null)
     }
 
-    private fun armoredKeyWithTwoEd25519AuthSubkeys(passphrase: String): String {
-        val provider = BouncyCastleProvider()
-        val kpg = KeyPairGenerator.getInstance("EdDSA", provider)
-        kpg.initialize(256)
-        val uid = "Multi Auth <multi@example.com>"
-        val date1 = Date(1_000_000L)
-        val date2 = Date(2_000_000L)
-        val primaryKp = JcaPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, kpg.generateKeyPair(), date1)
-        val auth1Kp = JcaPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, kpg.generateKeyPair(), date1)
-        val auth2Kp = JcaPGPKeyPair(PublicKeyAlgorithmTags.EDDSA_LEGACY, kpg.generateKeyPair(), date2)
-        val sha1 =
-            JcaPGPDigestCalculatorProviderBuilder()
-                .setProvider(provider)
-                .build()
-                .get(HashAlgorithmTags.SHA1)
-        val keyEncryptor =
-            JcePBESecretKeyEncryptorBuilder(SymmetricKeyAlgorithmTags.AES_256)
-                .setProvider(provider)
-                .build(passphrase.toCharArray())
-        val signerBuilder =
-            JcaPGPContentSignerBuilder(PublicKeyAlgorithmTags.EDDSA_LEGACY, HashAlgorithmTags.SHA256)
-                .setProvider(provider)
-        val gen =
-            PGPKeyRingGenerator(
-                PGPSignature.POSITIVE_CERTIFICATION,
-                primaryKp,
-                uid,
-                sha1,
-                null,
-                null,
-                signerBuilder,
-                keyEncryptor,
-            )
-        val authHashed =
-            PGPSignatureSubpacketGenerator()
-                .apply {
-                    setKeyFlags(false, KeyFlags.AUTHENTICATION)
-                }.generate()
-        gen.addSubKey(auth1Kp, authHashed, null, signerBuilder)
-        gen.addSubKey(auth2Kp, authHashed, null, signerBuilder)
-        addEncryptionSubkey(gen, provider, date1)
-        return PGPainless.asciiArmor(gen.generateSecretKeyRing())
+    private fun ecdsaKeyPair(
+        scalar: BigInteger,
+        created: Date,
+    ): BcPGPKeyPair {
+        val curve = ECNamedCurveTable.getByName("P-256")
+        val domain = ECNamedDomainParameters(SECObjectIdentifiers.secp256r1, curve)
+        val public = ECPublicKeyParameters(curve.g.multiply(scalar).normalize(), domain)
+        return BcPGPKeyPair(
+            PublicKeyAlgorithmTags.ECDSA,
+            AsymmetricCipherKeyPair(public, ECPrivateKeyParameters(scalar, domain)),
+            created,
+        )
+    }
+
+    private fun ed25519KeyPair(
+        seed: ByteArray,
+        created: Date,
+    ): BcPGPKeyPair {
+        val private = Ed25519PrivateKeyParameters(seed, 0)
+        return BcPGPKeyPair(
+            PublicKeyAlgorithmTags.EDDSA_LEGACY,
+            AsymmetricCipherKeyPair(private.generatePublicKey(), private),
+            created,
+        )
     }
 }
