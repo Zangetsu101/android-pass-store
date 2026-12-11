@@ -7,15 +7,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.zangetsu101.pass.decryption.ciphertextDigest
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
 import com.zangetsu101.pass.keymanagement.gpg.PublicKeySource
-import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.InsertPathCheck
 import com.zangetsu101.pass.passstore.PassStoreImpl
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.spyk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
@@ -24,9 +23,6 @@ import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.events.RefsChangedListener
 import org.eclipse.jgit.lib.PersonIdent
-import org.eclipse.jgit.storage.file.FileBasedConfig
-import org.eclipse.jgit.util.FS
-import org.eclipse.jgit.util.SystemReader
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,69 +40,29 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class GitSyncImplTest {
-    private lateinit var originalSystemReader: SystemReader
-    private lateinit var bareRepo: File
+    private lateinit var remote: LocalRemote
     private lateinit var context: Context
     private lateinit var gitSync: GitSyncImpl
     private lateinit var repoDir: File
+    private val bareRepo get() = remote.directory
 
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
-        originalSystemReader = SystemReader.getInstance()
-        val emptyConfig = FileBasedConfig(File(context.cacheDir, "isolated-git-config"), FS.DETECTED)
-        SystemReader.setInstance(
-            spyk(originalSystemReader) {
-                every { userConfig } returns emptyConfig
-                every { systemConfig } returns emptyConfig
-                every { jGitConfig } returns emptyConfig
-            },
-        )
-        val sshKeyStore = mockk<SshKeyStore>(relaxed = true)
-        every { sshKeyStore.exists() } returns false
-        gitSync = GitSyncImpl(context, sshKeyStore)
+        remote = LocalRemote(context)
+        gitSync = remote.gitSync()
         repoDir = File(context.filesDir, "repo")
-
-        // Bare repo = simulated remote
-        bareRepo = Files.createTempDirectory("bare_repo").toFile()
-        Git
-            .init()
-            .setDirectory(bareRepo)
-            .setBare(true)
-            .call()
-            .close()
-
-        // Seed it with an initial commit
-        val tempWork = Files.createTempDirectory("seed_work").toFile()
-        val seedGit =
-            Git
-                .cloneRepository()
-                .setURI(bareRepo.toURI().toString())
-                .setDirectory(tempWork)
-                .call()
-        File(tempWork, "web/github.com/alice.gpg")
-            .also { it.parentFile.mkdirs() }
-            .writeText("dummy encrypted content")
-        seedGit.add().addFilepattern(".").call()
-        seedGit
-            .commit()
-            .setMessage("initial")
-            .setAuthor("test", "test@test.com")
-            .call()
-        seedGit.push().call()
-        seedGit.close()
-        tempWork.deleteRecursively()
+        remote.publish("web/github.com/alice.gpg", "dummy encrypted content", "initial")
     }
 
     @After
     fun teardown() {
         try {
             runBlocking { context.gitSyncDataStore.edit { it.clear() } }
-            bareRepo.deleteRecursively()
             repoDir.deleteRecursively()
             File(context.filesDir, "custom-repo").deleteRecursively()
         } finally {
-            SystemReader.setInstance(originalSystemReader)
+            remote.close()
         }
     }
 
@@ -131,10 +87,10 @@ class GitSyncImplTest {
             val keyStore = mockk<GpgKeyStore>()
             every { keyStore.publicKeySource() } returns
                 PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
-            val store = PassStoreImpl(context)
+            val store = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO)
             store.buildIndex()
             coroutineScope {
-                val writer = EntryWriter(context, gitSync, store, keyStore, this)
+                val writer = EntryWriter(ContextRepositoryLocation(context), gitSync, store, keyStore, this, Dispatchers.IO)
                 for (path in listOf(privatePath, sharedPath)) {
                     val entry = store.index.value.single { it.path == path }
                     writer.delete(entry, entry.encryptedFile.readBytes().ciphertextDigest())
@@ -245,7 +201,7 @@ class GitSyncImplTest {
                 assertEquals(null, git.repository.resolve("HEAD:unrelated.gpg"))
             }
             Git.open(customDir).use { assertTrue("unrelated.gpg" in it.status().call().added) }
-            val indexedEntry = PassStoreImpl(context).buildIndex().first { it.path == path }
+            val indexedEntry = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO).buildIndex().first { it.path == path }
             assertEquals(File(customDir, path), indexedEntry.encryptedFile)
         }
 
@@ -263,7 +219,7 @@ class GitSyncImplTest {
             val keyStore = mockk<GpgKeyStore>()
             every { keyStore.publicKeySource() } returns
                 PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
-            val writer = EntryWriter(context, gitSync, mockk(), keyStore, this)
+            val writer = EntryWriter(ContextRepositoryLocation(context), gitSync, mockk(), keyStore, this, Dispatchers.IO)
 
             assertEquals(InsertPathCheck.Available, writer.checkInsertPath(EntryPath("web/github.com/bob")))
             val existing = writer.checkInsertPath(EntryPath("web/github.com/alice"))
@@ -666,23 +622,5 @@ class GitSyncImplTest {
     private fun publishRemoteEdit(
         path: String,
         content: String = "remote edit",
-    ) {
-        val work = Files.createTempDirectory("remote_edit").toFile()
-        try {
-            Git.cloneRepository().setURI(bareRepo.toURI().toString()).setDirectory(work).call().use { git ->
-                val entry = File(work, path)
-                entry.parentFile?.mkdirs()
-                entry.writeText(content)
-                git.add().addFilepattern(path).call()
-                git
-                    .commit()
-                    .setMessage("remote edit")
-                    .setAuthor("test", "test@test.com")
-                    .call()
-                git.push().call()
-            }
-        } finally {
-            work.deleteRecursively()
-        }
-    }
+    ) = remote.publish(path, content, "remote edit")
 }

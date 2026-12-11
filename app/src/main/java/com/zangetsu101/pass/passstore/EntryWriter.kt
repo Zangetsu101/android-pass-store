@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.passstore
 
-import android.content.Context
 import android.util.Log
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
@@ -12,13 +11,12 @@ import com.zangetsu101.pass.di.AppBackgroundScope
 import com.zangetsu101.pass.gitsync.EncryptedEdit
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.gitsync.GitSync
+import com.zangetsu101.pass.gitsync.RepositoryLocation
 import com.zangetsu101.pass.gitsync.caseConflictMessage
-import com.zangetsu101.pass.gitsync.repositoryDirectory
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -26,17 +24,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Singleton
 class EntryWriter
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
+        private val repository: RepositoryLocation,
         private val gitSync: GitSync,
         private val passStore: PassStore,
         private val keyStore: GpgKeyStore,
         @AppBackgroundScope private val scope: CoroutineScope,
+        @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) {
         private val failures = Channel<Unit>(Channel.CONFLATED)
         val pushFailures = failures.receiveAsFlow()
@@ -67,9 +67,9 @@ class EntryWriter
             }.await()
 
         internal suspend fun checkInsertPath(path: EntryPath): InsertPathCheck =
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 try {
-                    val digest = existingDigest(context.repositoryDirectory().canonicalFile, path)
+                    val digest = existingDigest(repository.directory().canonicalFile, path)
                     if (digest == null) InsertPathCheck.Available else InsertPathCheck.Existing(digest)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -159,6 +159,11 @@ internal class SavedEntry(
     val entry: DecryptedEntry,
     val commit: FileCommitInfo,
 )
+
+/** Checks on disk if a new entry can use a path. */
+internal fun interface InsertPathChecker {
+    suspend fun checkInsertPath(path: EntryPath): InsertPathCheck
+}
 
 internal sealed interface InsertPathCheck {
     data object Available : InsertPathCheck

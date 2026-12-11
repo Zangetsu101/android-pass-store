@@ -14,12 +14,13 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import javax.inject.Named
 
 internal data class EntryBrowserUiState(
     val entries: List<PassEntry> = emptyList(),
@@ -38,6 +39,7 @@ internal class EntryBrowserViewModel
         private val passStore: PassStore,
         private val gitSync: GitSync,
         private val appPreferences: AppPreferences,
+        @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) : ViewModel() {
         @AssistedFactory
         interface Factory {
@@ -69,7 +71,7 @@ internal class EntryBrowserViewModel
                     updateDisplayedEntries(entries, _state.value.searchQuery)
                 }
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(ioDispatcher) {
                 passStore.buildIndex()
             }
         }

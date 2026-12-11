@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.passstore
 
-import android.content.Context
-import com.zangetsu101.pass.gitsync.repositoryDirectory
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
+import com.zangetsu101.pass.gitsync.RepositoryLocation
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,13 +10,15 @@ import kotlinx.coroutines.withContext
 import org.apache.commons.text.similarity.LevenshteinDistance
 import java.io.File
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Singleton
 class PassStoreImpl
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
+        private val repository: RepositoryLocation,
+        @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) : PassStore {
         private val _index = MutableStateFlow<List<PassEntry>>(emptyList())
         override val index: StateFlow<List<PassEntry>> = _index.asStateFlow()
@@ -29,18 +29,18 @@ class PassStoreImpl
         private val levenshtein = LevenshteinDistance.getDefaultInstance()
 
         override suspend fun readEntry(filePath: String): PassEntry? =
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 val path = EntryPath(filePath.removeSuffix(".gpg"))
                 if (path.error != null || path.filePath != filePath) return@withContext null
-                val root = context.repositoryDirectory().canonicalFile
+                val root = repository.directory().canonicalFile
                 val file = File(root, filePath)
                 if (!file.isFile || file != file.canonicalFile) return@withContext null
                 parseEntry(filePath, file)
             }
 
         override suspend fun buildIndex(): List<PassEntry> =
-            withContext(Dispatchers.IO) {
-                val repoDir = context.repositoryDirectory()
+            withContext(ioDispatcher) {
+                val repoDir = repository.directory()
                 val entries = mutableListOf<PassEntry>()
                 val directories = mutableSetOf<String>()
                 repoDir.walkTopDown().forEach { file ->

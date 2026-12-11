@@ -4,7 +4,9 @@ package com.zangetsu101.pass.passstore
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
+import com.zangetsu101.pass.gitsync.ContextRepositoryLocation
 import com.zangetsu101.pass.gitsync.gitSyncDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -25,7 +27,7 @@ class PassStoreImplTest {
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
         runBlocking { context.gitSyncDataStore.edit { it.clear() } }
-        store = PassStoreImpl(context)
+        store = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO)
         repoDir = File(context.filesDir, "repo")
         repoDir.deleteRecursively()
         repoDir.mkdirs()
