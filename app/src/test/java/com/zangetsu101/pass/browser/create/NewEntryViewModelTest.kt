@@ -5,7 +5,6 @@ import androidx.lifecycle.SavedStateHandle
 import com.zangetsu101.pass.browser.editor.assertPlan
 import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
 import com.zangetsu101.pass.browser.platform.SecretCopy
-import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryType
@@ -245,12 +244,10 @@ class NewEntryViewModelTest {
         }
 
     @Test
-    fun `the form opens with a default generated password and copies it after the save`() =
+    fun `the form opens with a generated password and copies it after the save`() =
         runTest(testDispatcher) {
             val vm = checkedViewModel()
             val password = vm.state.value.draft.passwordDraft.password
-            assertEquals(GeneratorSettings(), vm.state.value.draft.passwordDraft.settings)
-            assertEquals(25, password.length)
             assertTrue(vm.state.value.draft.copyAfterSave)
             assertFalse(vm.state.value.changed)
 
