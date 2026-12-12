@@ -25,6 +25,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionManagerTest {
@@ -61,8 +64,6 @@ class SessionManagerTest {
         testScope.cancel()
     }
 
-    // Test 1: init with active session, time still remaining → Active
-    // init sets Active synchronously before Turbine subscribes; Inactive(MANUAL) is never observed
     @Test
     fun `init with recent lastTouched and hasSession emits Active`() =
         testScope.runTest {
@@ -78,8 +79,6 @@ class SessionManagerTest {
             }
         }
 
-    // Test 2: init with elapsed > timeout → immediate Inactive(TIMEOUT)
-    // init sets Active synchronously, then a launched coroutine calls startTimeout(negative) → endSession(TIMEOUT)
     @Test
     fun `init with elapsed greater than timeout emits Inactive TIMEOUT`() =
         testScope.runTest {
@@ -98,7 +97,6 @@ class SessionManagerTest {
             }
         }
 
-    // Test 3: init with no session → stays Inactive(MANUAL)
     @Test
     fun `init with no session stays Inactive MANUAL`() =
         testScope.runTest {
@@ -111,26 +109,41 @@ class SessionManagerTest {
             }
         }
 
-    // Test 4: createSession passphrase over limit → PassphraseTooLong, state unchanged
-    @Test
-    fun `createSession with passphrase over maxPassphraseBytes throws PassphraseTooLong`() =
-        testScope.runTest {
-            val manager = buildManager()
+    @ParameterizedTest
+    @CsvSource("190, 189", "190, 190", "64, 63", "64, 64")
+    fun `createSession accepts a passphrase up to keyStore maxBytes`(
+        maxBytes: Int,
+        passphraseBytes: Int,
+    ) = testScope.runTest {
+        every { keyStore.maxBytes } returns maxBytes
+        val manager = buildManager()
 
-            manager.sessionState.test {
-                assertEquals(SessionState.Inactive(EndReason.MANUAL), awaitItem())
+        manager.createSession("a".repeat(passphraseBytes))
 
-                val ex = runCatching { manager.createSession("a".repeat(200)) }.exceptionOrNull()
-                assertTrue(ex is SessionError.PassphraseTooLong)
+        assertEquals(SessionState.Active, manager.sessionState.value)
+    }
 
-                expectNoEvents()
-                cancelAndIgnoreRemainingEvents()
-            }
+    @ParameterizedTest
+    @CsvSource("190, 191", "64, 65")
+    fun `createSession rejects a passphrase over keyStore maxBytes with PassphraseTooLong`(
+        maxBytes: Int,
+        passphraseBytes: Int,
+    ) = testScope.runTest {
+        every { keyStore.maxBytes } returns maxBytes
+        val manager = buildManager()
+
+        manager.sessionState.test {
+            assertEquals(SessionState.Inactive(EndReason.MANUAL), awaitItem())
+
+            assertThrows<SessionError.PassphraseTooLong> { manager.createSession("a".repeat(passphraseBytes)) }
+
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
         }
+    }
 
-    // Test 5: createSession success → Active; createKey + storeEncryptedPassphrase called
     @Test
-    fun `createSession success emits Active and calls keyStore createKey and store`() =
+    fun `createSession stores the passphrase and emits Active`() =
         testScope.runTest {
             val manager = buildManager()
 
@@ -143,30 +156,30 @@ class SessionManagerTest {
                 cancelAndIgnoreRemainingEvents()
             }
 
-            verify { keyStore.store(any(), false) }
+            verify { keyStore.store("mypassphrase".toByteArray(), false) }
         }
 
-    // Test 6: endSession(MANUAL) from Inactive → no state change (StateFlow deduplicates equal values); deleteSession called
     @Test
-    fun `endSession MANUAL calls deleteSession and emits no new state`() =
+    fun `endSession MANUAL on an active session emits Inactive MANUAL and deletes from keyStore`() =
         testScope.runTest {
             val manager = buildManager()
 
             manager.sessionState.test {
                 assertEquals(SessionState.Inactive(EndReason.MANUAL), awaitItem())
+                manager.createSession("mypassphrase")
+                assertEquals(SessionState.Active, awaitItem())
 
                 manager.endSession(EndReason.MANUAL)
-                expectNoEvents()
 
+                assertEquals(SessionState.Inactive(EndReason.MANUAL), awaitItem())
                 cancelAndIgnoreRemainingEvents()
             }
 
             verify { keyStore.delete() }
         }
 
-    // Test 7: createSession → advanceTimeBy(timeoutMs) → Inactive(TIMEOUT)
     @Test
-    fun `touchSession fires timeout after timeoutMs`() =
+    fun `an active session ends with TIMEOUT when the timeout passes`() =
         testScope.runTest {
             val manager = buildManager()
 
@@ -183,34 +196,35 @@ class SessionManagerTest {
             }
         }
 
-    // Test 8: touchSession before deadline, second touchSession → timer resets; no early expiry
     @Test
-    fun `touchSession before deadline resets timer and prevents early expiry`() =
+    fun `touchSession at 4 minutes moves a 5 minute timeout to 9 minutes`() =
         testScope.runTest {
+            val fourMinutes = 240_000L
+            val oneMinuteAndOneMs = 60_001L
             val manager = buildManager()
 
             manager.sessionState.test {
                 assertEquals(SessionState.Inactive(EndReason.MANUAL), awaitItem())
 
                 manager.createSession("mypassphrase")
-                runCurrent() // run launched coroutine, set up timer; don't advance clock
+                runCurrent()
                 assertEquals(SessionState.Active, awaitItem())
 
-                advanceTimeBy(delayTimeMillis = 4 * 60_000L) // T=4min; original timer fires at T=5min
+                advanceTimeBy(delayTimeMillis = fourMinutes)
+                manager.touchSession()
+                runCurrent()
 
-                manager.touchSession() // reset: new timer fires at T=4min + 5min = T=9min
-                runCurrent() // run the second touchSession coroutine
-
-                advanceTimeBy(delayTimeMillis = 60_000L + 1) // T=5min+1ms; original timer would have fired, but was cancelled
-
-                // new timer fires at T=9min; we're at T=5min — no expiry yet
+                advanceTimeBy(delayTimeMillis = oneMinuteAndOneMs)
                 expectNoEvents()
+
+                advanceTimeBy(delayTimeMillis = fourMinutes)
+                assertEquals(SessionState.Inactive(EndReason.TIMEOUT), awaitItem())
 
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
-    // Test 8b: createSession schedules a wall-clock alarm at now + timeout (delay() pauses in deep sleep)
+    // delay() pauses in deep sleep, so the alarm must use wall-clock time.
     @Test
     fun `createSession schedules session alarm at now plus timeout`() =
         testScope.runTest {
@@ -225,7 +239,6 @@ class SessionManagerTest {
             verify { sessionAlarm.schedule(match { it in (before + timeoutMs)..(after + timeoutMs) }) }
         }
 
-    // Test 8c: endSession cancels the session alarm
     @Test
     fun `endSession cancels session alarm`() =
         testScope.runTest {
@@ -238,7 +251,6 @@ class SessionManagerTest {
             verify { sessionAlarm.cancel() }
         }
 
-    // Test 9a: touchSession with timeoutMs = 0 → no timer, session stays Active indefinitely
     @Test
     fun `touchSession with timeoutMs 0 does not schedule timer`() =
         testScope.runTest {
@@ -252,7 +264,7 @@ class SessionManagerTest {
                 manager.createSession("passphrase")
                 assertEquals(SessionState.Active, awaitItem())
 
-                advanceTimeBy(delayTimeMillis = 24 * 60 * 60_000L) // 24 hours
+                advanceTimeBy(delayTimeMillis = 24 * 60 * 60_000L)
                 expectNoEvents()
 
                 cancelAndIgnoreRemainingEvents()
@@ -261,7 +273,6 @@ class SessionManagerTest {
             verify(exactly = 0) { sessionAlarm.schedule(any()) }
         }
 
-    // Test 9b: timeoutMs = 0 sessions survive process recreation instead of expiring immediately
     @Test
     fun `init with timeoutMs 0 and existing session stays Active indefinitely`() =
         testScope.runTest {
@@ -280,7 +291,6 @@ class SessionManagerTest {
             }
         }
 
-    // Test 9c: manual-clear sessions prefer StrongBox for the session passphrase key
     @Test
     fun `createSession with timeoutMs 0 asks keyStore to prefer StrongBox`() =
         testScope.runTest {
@@ -293,7 +303,6 @@ class SessionManagerTest {
             verify { keyStore.store(any(), true) }
         }
 
-    // Test 10: getPassphrase when Inactive → throws NoActiveSession
     @Test
     fun `getPassphrase when inactive throws NoActiveSession`() =
         testScope.runTest {
@@ -304,7 +313,6 @@ class SessionManagerTest {
             assertTrue(ex is SessionError.NoActiveSession)
         }
 
-    // Test 11a: sessionTimeoutMinutes changes while Active → Inactive(TIMEOUT_CHANGED)
     // Uses a cold flow backed by CompletableDeferred: emits 5 (for first() callers), then emits
     // the deferred value and completes — ensuring the collect coroutine terminates cleanly.
     @Test
@@ -334,7 +342,6 @@ class SessionManagerTest {
             }
         }
 
-    // Test 11b: sessionTimeoutMinutes changes while Inactive → no state change
     @Test
     fun `timeout preference change while Inactive has no effect`() =
         testScope.runTest {
@@ -359,8 +366,6 @@ class SessionManagerTest {
             }
         }
 
-    // Test 11: getPassphrase → getDecryptCipher throws KeyPermanentlyInvalidatedException
-    //          → endSession(BIOMETRIC_CHANGED); throws NoActiveSession
     @Test
     fun `getPassphrase with key invalidated ends session with BIOMETRIC_CHANGED and throws NoActiveSession`() =
         testScope.runTest {

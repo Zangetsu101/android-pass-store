@@ -3,7 +3,6 @@ package com.zangetsu101.pass.keymanagement.session
 
 import androidx.fragment.app.FragmentActivity
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -40,7 +39,7 @@ class CachingPassphraseProviderTest {
                 sessionOperations = sessionOperations,
                 scope = testScope.backgroundScope,
             )
-        testScope.runCurrent() // start init collect coroutine
+        testScope.runCurrent()
     }
 
     @AfterEach
@@ -48,60 +47,60 @@ class CachingPassphraseProviderTest {
         testScope.cancel()
     }
 
-    // Test 1: cache miss — delegates, result cached, touchSession called
     @Test
-    fun `getPassphrase on cache miss delegates to provider and calls touchSession`() =
+    fun `getPassphrase on cache miss returns the delegate passphrase and calls touchSession`() =
         testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returns "secret"
+            coEvery { delegate.getPassphrase(any()) } returns "p1"
 
             val result = provider.getPassphrase(activity)
 
-            assertEquals("secret", result)
-            coVerify(exactly = 1) { delegate.getPassphrase(any()) }
+            assertEquals("p1", result)
             verify(exactly = 1) { sessionOperations.touchSession() }
         }
 
-    // Test 2: cache hit — cached value returned, delegate NOT called again, touchSession called
     @Test
-    fun `getPassphrase on cache hit returns cached value without calling delegate again`() =
+    fun `getPassphrase on cache hit returns the cached passphrase and calls touchSession`() =
         testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returns "secret"
+            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
+            provider.getPassphrase(activity)
 
-            provider.getPassphrase(activity) // prime cache
-            val result = provider.getPassphrase(activity) // hit
+            val result = provider.getPassphrase(activity)
 
-            assertEquals("secret", result)
-            coVerify(exactly = 1) { delegate.getPassphrase(any()) }
+            assertEquals("p1", result)
             verify(exactly = 2) { sessionOperations.touchSession() }
         }
 
-    // Test 3: cache expires after BIOMETRIC_CACHE_TIMEOUT_MS — delegate called again
     @Test
-    fun `getPassphrase after cache timeout delegates again`() =
+    fun `getPassphrase just before 5 minutes returns the cached passphrase`() =
         testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returns "secret"
-
-            provider.getPassphrase(activity) // prime cache
-            advanceTimeBy(delayTimeMillis = BIOMETRIC_CACHE_TIMEOUT_MS + 1) // fire cache expiry
-
+            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
             provider.getPassphrase(activity)
 
-            coVerify(exactly = 2) { delegate.getPassphrase(any()) }
+            advanceTimeBy(delayTimeMillis = 299_999L)
+
+            assertEquals("p1", provider.getPassphrase(activity))
         }
 
-    // Test 4: Inactive session state clears cache — next call delegates
     @Test
-    fun `Inactive session state clears cache so next call delegates again`() =
+    fun `getPassphrase after 5 minutes asks the delegate again`() =
         testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returns "secret"
-
-            provider.getPassphrase(activity) // prime cache
-
-            sessionStateFlow.value = SessionState.Inactive(EndReason.MANUAL)
-            runCurrent() // deliver state update through collect
-
+            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
             provider.getPassphrase(activity)
 
-            coVerify(exactly = 2) { delegate.getPassphrase(any()) }
+            advanceTimeBy(delayTimeMillis = 300_001L)
+
+            assertEquals("p2", provider.getPassphrase(activity))
+        }
+
+    @Test
+    fun `Inactive session state clears the cache so the next call asks the delegate again`() =
+        testScope.runTest {
+            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
+            provider.getPassphrase(activity)
+
+            sessionStateFlow.value = SessionState.Inactive(EndReason.MANUAL)
+            runCurrent()
+
+            assertEquals("p2", provider.getPassphrase(activity))
         }
 }
