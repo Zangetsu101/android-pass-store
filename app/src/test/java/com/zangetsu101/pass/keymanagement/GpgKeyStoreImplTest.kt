@@ -37,6 +37,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.pgpainless.PGPainless
 import org.pgpainless.decryption_verification.ConsumerOptions
 import org.pgpainless.encryption_signing.EncryptionOptions
@@ -79,6 +81,9 @@ private val ECDSA_AUTH_SCALAR = BigInteger(1, seed(0x70))
 private fun authSeed(index: Int): ByteArray = seed(0xA0 + 0x20 * index)
 
 private fun seed(first: Int): ByteArray = ByteArray(32) { (first + it).toByte() }
+
+// The secret MPI drops leading zero bytes, so this seed has a short MPI.
+private fun seedWithLeadingZeros(zeros: Int): ByteArray = ByteArray(32) { if (it < zeros) 0 else (0x40 + it).toByte() }
 
 private fun keyId(hex: String): Long = hex.toULong(16).toLong()
 
@@ -282,6 +287,18 @@ class GpgKeyStoreImplTest {
         assertArrayEquals(authSeed(0), seed)
     }
 
+    @ParameterizedTest(name = "{0} leading zero bytes")
+    @ValueSource(ints = [1, 2])
+    fun `extractAuthSubkeySeed returns a seed that starts with zero bytes`(zeros: Int) {
+        val authSeed = seedWithLeadingZeros(zeros)
+        importAndStore(armoredKey(authSubkeyDates = listOf(OLDEST), authSeeds = listOf(authSeed)))
+        val authSubkey = checkNotNull(gpgKeyStore.findAuthSubkey())
+
+        val seed = gpgKeyStore.extractAuthSubkeySeed(PASSPHRASE, authSubkey.keyId)
+
+        assertArrayEquals(authSeed, seed)
+    }
+
     @Test
     fun `extractAuthSubkeySeed throws WrongPassphrase for incorrect passphrase`() {
         importAndStore(armoredKey(authSubkeyDates = listOf(OLDEST)))
@@ -295,6 +312,7 @@ class GpgKeyStoreImplTest {
     private fun armoredKey(
         passphrase: String? = PASSPHRASE,
         authSubkeyDates: List<Date> = emptyList(),
+        authSeeds: List<ByteArray> = authSubkeyDates.indices.map(::authSeed),
         includeEncryption: Boolean = true,
         signSubkeyDate: Date? = null,
         ecdsaAuthSubkeyDate: Date? = null,
@@ -321,7 +339,7 @@ class GpgKeyStoreImplTest {
                     setKeyFlags(false, KeyFlags.AUTHENTICATION)
                 }.generate()
         authSubkeyDates.forEachIndexed { index, created ->
-            gen.addSubKey(ed25519KeyPair(authSeed(index), created), authHashed, null, signerBuilder)
+            gen.addSubKey(ed25519KeyPair(authSeeds[index], created), authHashed, null, signerBuilder)
         }
         if (includeEncryption) addEncryptionSubkey(gen)
         signSubkeyDate?.let { created ->
