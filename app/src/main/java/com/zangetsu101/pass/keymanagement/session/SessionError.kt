@@ -5,9 +5,9 @@ sealed class SessionError(
     message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause) {
-    class WrongPassphrase : SessionError("Wrong passphrase")
+    class WrongPassphrase : SessionError("wrong passphrase")
 
-    class NoActiveSession : SessionError("No active session")
+    class NoActiveSession : SessionError("no active session")
 
-    class PassphraseTooLong : SessionError("Passphrase is too long")
+    class PassphraseTooLong : SessionError("passphrase is too long")
 }

@@ -76,7 +76,7 @@ fun SyncPanelScreen(
                     sync.error?.message?.let { Text(it, style = PassType.Body, color = PassColorsDark.Danger) }
                     if (canDiscard) {
                         Text(
-                            "To use the remote version, discard your unpushed changes. You can review the changes before you confirm.",
+                            "to use the remote version, discard your unpushed changes. you can review the changes before you confirm.",
                             style = PassType.Body,
                         )
                     }
@@ -114,7 +114,7 @@ fun SyncPanelScreen(
                     modifier = Modifier.heightIn(max = 280.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    item { Text("The remote versions will replace your local changes. You must make your edits again.") }
+                    item { Text("the remote versions will replace your local changes. you must make your edits again.") }
                     items(expected.discardPaths) { change ->
                         val action =
                             when (change.action) {

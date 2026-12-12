@@ -55,7 +55,7 @@ sealed class SyncError : Exception() {
     data class Conflict(
         val paths: List<String>,
     ) : SyncError() {
-        override val message: String get() = "Sync conflict · ${paths.joinToString()}"
+        override val message: String get() = "sync conflict · ${paths.joinToString()}"
     }
 
     data class RecoveryFailure(
@@ -63,16 +63,16 @@ sealed class SyncError : Exception() {
     ) : SyncError()
 
     data class RemoteUnreachable(
-        override val message: String = "Could not reach the remote. Check your connection and try again.",
+        override val message: String = "could not reach the remote. check your connection and try again.",
     ) : SyncError()
 
     data class AuthFailure(
-        override val message: String = "SSH authentication failed. Check that your key has access to the remote.",
+        override val message: String = "ssh authentication failed. check that your key has access to the remote.",
     ) : SyncError()
 
     data class CloneFailure(
         override val cause: Throwable,
     ) : SyncError() {
-        override val message: String get() = "Clone failed: ${cause.message}"
+        override val message: String get() = "clone failed: ${cause.message}"
     }
 }

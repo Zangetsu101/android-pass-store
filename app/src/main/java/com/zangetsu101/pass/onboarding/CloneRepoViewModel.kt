@@ -115,12 +115,12 @@ class CloneRepoViewModel
         fun validateRemoteUrl(): Boolean {
             val repoPath = _form.value.remoteUrl.trim()
             if (repoPath.isEmpty()) {
-                _form.update { it.copy(remoteUrlError = "Repository path is required") }
+                _form.update { it.copy(remoteUrlError = "repository path is required") }
                 return false
             }
             val valid = Regex("""[^:\s]+/[^:\s]+\.git""").matches(repoPath)
             if (!valid) {
-                _form.update { it.copy(remoteUrlError = "Enter a GitHub repo path like user/pass-store.git") }
+                _form.update { it.copy(remoteUrlError = "enter a github repo path like user/pass-store.git") }
                 return false
             }
             _form.update { it.copy(remoteUrlError = null) }
@@ -165,7 +165,7 @@ class CloneRepoViewModel
                         _extraction.value = Extraction.Idle
                         _navigation.send(url)
                     } catch (_: SessionError.WrongPassphrase) {
-                        _extraction.value = Extraction.Failed("Wrong passphrase")
+                        _extraction.value = Extraction.Failed("wrong passphrase")
                     }
                 } else {
                     appPreferences.setSshKeySource("device")

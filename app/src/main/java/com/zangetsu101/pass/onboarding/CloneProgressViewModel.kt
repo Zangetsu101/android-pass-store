@@ -87,7 +87,7 @@ class CloneProgressViewModel
                     cloning = true,
                     cloneError = null,
                     cloneComplete = false,
-                    logs = listOf(LogEntry.Simple("Cloning into '$repoName'...")),
+                    logs = listOf(LogEntry.Simple("cloning into '$repoName'...")),
                 )
             }
             cloneJob =
@@ -109,7 +109,7 @@ class CloneProgressViewModel
                                     title: String,
                                     totalWork: Int,
                                 ) {
-                                    _state.update { it.copy(logs = it.logs + LogEntry.Progress(title, 0, totalWork)) }
+                                    _state.update { it.copy(logs = it.logs + LogEntry.Progress(title.lowercase(), 0, totalWork)) }
                                 }
 
                                 override fun update(completed: Int) {
@@ -140,9 +140,9 @@ class CloneProgressViewModel
                         _state.update { it.copy(cloning = false, cloneError = e.message) }
                     } catch (e: Exception) {
                         if (cancelCloneFlag.get()) {
-                            _state.update { it.copy(cloning = false, logs = it.logs + LogEntry.Simple("Cancelled.")) }
+                            _state.update { it.copy(cloning = false, logs = it.logs + LogEntry.Simple("cancelled.")) }
                         } else {
-                            _state.update { it.copy(cloning = false, cloneError = e.message ?: "Clone failed") }
+                            _state.update { it.copy(cloning = false, cloneError = e.message ?: "clone failed") }
                         }
                     }
                 }

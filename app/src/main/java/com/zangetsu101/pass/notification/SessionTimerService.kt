@@ -87,8 +87,8 @@ class SessionTimerService : Service() {
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel =
-                NotificationChannel(CHANNEL_ID, "Session Timer", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Shows remaining session time"
+                NotificationChannel(CHANNEL_ID, "session timer", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "shows remaining session time"
                     setSound(null, null)
                     enableVibration(false)
                 }

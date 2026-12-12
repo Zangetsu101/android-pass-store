@@ -66,7 +66,7 @@ fun parseOtp(line: String): Otp =
             Otp.Totp(decodeBase32(secret), digits, period, algorithm)
         }
     } catch (_: Exception) {
-        Otp.Invalid("invalid otpauth URI")
+        Otp.Invalid("invalid otpauth uri")
     }
 
 private fun decodeBase32(encoded: String): ByteArray {

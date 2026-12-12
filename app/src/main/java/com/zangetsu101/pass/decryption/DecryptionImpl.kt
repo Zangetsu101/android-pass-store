@@ -43,7 +43,7 @@ class DecryptionImpl(
                 try {
                     entry.encryptedFile.readBytes()
                 } catch (error: IOException) {
-                    throw DecryptionError("Couldn't read this entry.", error)
+                    throw DecryptionError("couldn't read this entry.", error)
                 }
             read(decryptFile(ciphertext, secretKeyRing), ciphertext)
         }
@@ -67,7 +67,7 @@ class DecryptionImpl(
                     )
             stream.use { it.copyTo(output) }
             if (!stream.metadata.isEncrypted) {
-                throw DecryptionError("Content is not PGP-encrypted")
+                throw DecryptionError("content is not pgp-encrypted")
             }
             output.toString(Charsets.UTF_8.name())
         } catch (e: DecryptionError) {
@@ -75,15 +75,15 @@ class DecryptionImpl(
         } catch (e: MissingDecryptionMethodException) {
             // Ring is valid and usable, but this entry was encrypted to a different key.
             throw DecryptionError(
-                "Couldn't decrypt this entry with the imported keyring. It was likely encrypted to a " +
+                "couldn't decrypt this entry with the imported keyring. it was likely encrypted to a " +
                     "different key — import the key this store was encrypted to, or re-encrypt the store to your key.",
                 e,
             )
         } catch (e: WrongPassphraseException) {
-            throw DecryptionError("Wrong passphrase.", e)
+            throw DecryptionError("wrong passphrase.", e)
         } catch (e: PGPException) {
-            throw DecryptionError("Decryption failed: ${e.message}", e)
+            throw DecryptionError("decryption failed: ${e.message}", e)
         } catch (e: Exception) {
-            throw DecryptionError("Decryption failed: ${e.message}", e)
+            throw DecryptionError("decryption failed: ${e.message}", e)
         }
 }
