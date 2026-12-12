@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -33,6 +34,7 @@ class SessionManager
         private val sessionTimer: SessionTimer,
         private val sessionAlarm: SessionAlarm,
         private val appPreferences: AppPreferences,
+        private val clock: Clock,
         @AppBackgroundScope private val scope: CoroutineScope,
         @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : SessionOperations {
@@ -51,7 +53,7 @@ class SessionManager
                 scope.launch {
                     val timeoutMs = appPreferences.sessionTimeoutMinutes.first() * 60_000L
                     if (timeoutMs > 0L) {
-                        val elapsed = System.currentTimeMillis() - lastTouched
+                        val elapsed = clock.millis() - lastTouched
                         startTimeout(timeoutMs - elapsed)
                     }
                 }
@@ -74,7 +76,7 @@ class SessionManager
                     data = passphrase.toByteArray(Charsets.UTF_8),
                     preferStrongBox = timeoutMinutes == 0,
                 )
-                appPreferences.setSessionLastTouched(System.currentTimeMillis())
+                appPreferences.setSessionLastTouched(clock.millis())
             }
             _sessionState.value = SessionState.Active
             touchSession()
@@ -94,7 +96,7 @@ class SessionManager
             scope.launch {
                 val timeoutMs = appPreferences.sessionTimeoutMinutes.first() * 60_000L
                 if (timeoutMs <= 0L) return@launch
-                appPreferences.setSessionLastTouched(System.currentTimeMillis())
+                appPreferences.setSessionLastTouched(clock.millis())
                 startTimeout(timeoutMs)
             }
         }
@@ -106,7 +108,7 @@ class SessionManager
                 return
             }
             // delay() pauses during deep sleep; the alarm ends the session on wall-clock time.
-            sessionAlarm.schedule(System.currentTimeMillis() + delayMs)
+            sessionAlarm.schedule(clock.millis() + delayMs)
             timeoutJob =
                 scope.launch {
                     delay(timeMillis = delayMs)

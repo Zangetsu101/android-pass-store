@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.keymanagement
 
-import com.zangetsu101.pass.keymanagement.crypto.PlainCryptoStore
 import com.zangetsu101.pass.keymanagement.gpg.GpgImportReaderImpl
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyInspector
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
@@ -11,6 +10,7 @@ import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PassphraseProtect
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PrivateKeyMaterialValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.SubkeyValidityValidation
 import com.zangetsu101.pass.keymanagement.session.SessionError
+import com.zangetsu101.pass.testing.InMemoryCryptoStore
 import com.zangetsu101.pass.validation.ValidationResult
 import org.bouncycastle.asn1.sec.SECObjectIdentifiers
 import org.bouncycastle.asn1.x9.ECNamedCurveTable
@@ -48,22 +48,6 @@ import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.util.Date
 
-private class InMemoryPlainCryptoStore : PlainCryptoStore {
-    private var data: ByteArray? = null
-
-    override fun store(data: ByteArray) {
-        this.data = data.copyOf()
-    }
-
-    override fun get(): ByteArray = checkNotNull(data) { "Nothing stored" }
-
-    override fun exists(): Boolean = data != null
-
-    override fun delete() {
-        data = null
-    }
-}
-
 private const val PASSPHRASE = "correct"
 private const val UID = "Alice <alice@example.com>"
 
@@ -96,7 +80,7 @@ class GpgKeyStoreImplTest {
     fun setup() {
         importReader = GpgImportReaderImpl()
         inspector = GpgKeyInspector()
-        gpgKeyStore = GpgKeyStoreImpl(InMemoryPlainCryptoStore(), importReader, inspector)
+        gpgKeyStore = GpgKeyStoreImpl(InMemoryCryptoStore(), importReader, inspector)
     }
 
     private fun importAndStore(armoredKey: String) {

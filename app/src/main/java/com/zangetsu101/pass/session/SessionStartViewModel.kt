@@ -10,7 +10,7 @@ import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import javax.inject.Named
 
 data class SessionStartUiState(
     val title: String = "session expired",
@@ -35,6 +36,7 @@ class SessionStartViewModel
         private val gpgKeyOperations: GpgKeyStore,
         private val sessionOperations: SessionOperations,
         private val appPreferences: AppPreferences,
+        @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) : ViewModel() {
         private val _state = MutableStateFlow(SessionStartUiState())
         val state: StateFlow<SessionStartUiState> = _state.asStateFlow()
@@ -66,7 +68,7 @@ class SessionStartViewModel
             _state.update { it.copy(loading = true, error = null) }
             viewModelScope.launch {
                 try {
-                    withContext(Dispatchers.IO) { gpgKeyOperations.validatePassphrase(passphrase) }
+                    withContext(ioDispatcher) { gpgKeyOperations.validatePassphrase(passphrase) }
                     sessionOperations.createSession(passphrase)
                     _state.update { it.copy(loading = false, success = true) }
                 } catch (e: SessionError) {
