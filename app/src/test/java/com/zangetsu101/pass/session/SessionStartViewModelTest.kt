@@ -161,7 +161,7 @@ class SessionStartViewModelTest {
 
                 val error = awaitItem()
                 assertFalse(error.loading)
-                assertEquals("Wrong passphrase", error.error)
+                assertEquals("wrong passphrase", error.error)
 
                 cancelAndIgnoreRemainingEvents()
             }
