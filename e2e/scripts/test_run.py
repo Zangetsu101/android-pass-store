@@ -1,4 +1,3 @@
-"""Exercise scenario selection, sharding, and driver reuse in run.sh without a device."""
 import json
 import os
 from pathlib import Path
