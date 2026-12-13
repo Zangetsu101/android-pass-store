@@ -12,6 +12,7 @@ import org.eclipse.jgit.util.FS
 import org.eclipse.jgit.util.SystemReader
 import java.io.File
 import java.nio.file.Files
+import java.time.Clock
 
 /**
  * A bare repo in a temp folder that acts as the remote for [GitSyncImpl].
@@ -42,7 +43,7 @@ internal class LocalRemote(
     }
 
     /** A [GitSyncImpl] with no SSH key. It can reach only a local remote. */
-    fun gitSync() = GitSyncImpl(context, SshKeyStoreImpl(InMemoryCryptoStore(), InMemoryCryptoStore()))
+    fun gitSync(clock: Clock = Clock.systemUTC()) = GitSyncImpl(context, SshKeyStoreImpl(InMemoryCryptoStore(), InMemoryCryptoStore()), clock)
 
     /** Commits [content] at [path] from another clone and pushes it. */
     fun publish(

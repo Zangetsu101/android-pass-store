@@ -55,6 +55,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.Security
+import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -83,6 +84,7 @@ class GitSyncImpl
     constructor(
         @ApplicationContext private val context: Context,
         private val sshKeyStore: SshKeyStore,
+        private val clock: Clock,
     ) : GitSync {
         private val operations = Mutex()
         private val state = MutableStateFlow(SyncState())
@@ -117,12 +119,13 @@ class GitSyncImpl
                         cmd.setProgressMonitor(progressMonitor)
                     }
                     cmd.call().close()
+                    val now = now()
                     context.gitSyncDataStore.edit {
                         it[KEY_REMOTE_URL] = remoteUrl
                         it[KEY_REPO_PATH] = localPath.toAbsolutePath().toString()
-                        it[KEY_LAST_SYNC] = System.currentTimeMillis()
+                        it[KEY_LAST_SYNC] = now.toEpochMilli()
                     }
-                    state.value = SyncState(status = SyncStatus(lastSyncTime = Instant.now()))
+                    state.value = SyncState(status = SyncStatus(lastSyncTime = now))
                     openRepo(localPath.toFile()).use { publishStatus(it) }
                 } catch (e: TransportException) {
                     val msg = e.message ?: ""
@@ -314,8 +317,11 @@ class GitSyncImpl
                 }
             }
 
+        /** The time from [clock], in the millisecond precision of the stored sync time. */
+        private fun now(): Instant = Instant.ofEpochMilli(clock.millis())
+
         private suspend fun recordSyncTime(): Instant {
-            val now = Instant.ofEpochMilli(System.currentTimeMillis())
+            val now = now()
             try {
                 context.gitSyncDataStore.edit { it[KEY_LAST_SYNC] = now.toEpochMilli() }
             } catch (failure: IOException) {
