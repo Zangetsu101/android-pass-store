@@ -6,10 +6,10 @@ High-level module layout. Domain vocabulary and store conventions live in [`../C
 ┌─────────────────────────────────────────────────────────┐
 │                      Android App                        │
 │                                                         │
-│  ┌─────────────┐  ┌──────────────┐  ┌───────────────┐  │
-│  │   UI Layer  │  │ AutofillSvc  │  │CredentialMgr  │  │
-│  │  (Browser,  │  │ (Android 8+) │  │ (Android 14+) │  │
-│  │  Forms,     │  └──────┬───────┘  └──────┬────────┘  │
+│  ┌─────────────┐  ┌──────────────┐  ┌───────────────┐   │
+│  │   UI Layer  │  │ AutofillSvc  │  │CredentialMgr  │   │
+│  │  (Browser,  │  │ (Android 8+) │  │ (Android 14+) │   │
+│  │  Forms,     │  └──────┬───────┘  └──────┬────────┘   │
 │  │  Onboarding,│         │                 │            │
 │  │  Settings)  │         │                 │            │
 │  └──────┬──────┘         └────────┬────────┘            │
