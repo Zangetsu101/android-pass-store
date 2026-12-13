@@ -128,16 +128,10 @@ class GitSyncImpl
                     }
                     state.value = SyncState(status = SyncStatus(lastSyncTime = now))
                     openRepo(localPath.toFile()).use { publishStatus(it) }
-                } catch (e: TransportException) {
-                    val msg = e.message ?: ""
-                    when {
-                        msg.contains("Auth fail") || msg.contains("authentication") -> throw SyncError.AuthFailure()
-                        else -> throw SyncError.CloneFailure(e)
-                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    throw SyncError.CloneFailure(e)
+                    throw remoteError(e) ?: SyncError.CloneFailure(e)
                 }
             }
         }
@@ -156,7 +150,7 @@ class GitSyncImpl
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    val error = syncError(failure, state.value.command ?: "sync")
+                    val error = syncStepError(failure, state.value.command ?: "sync")
                     state.update { it.copy(error = error, completed = false) }
                     throw error
                 } finally {
@@ -250,6 +244,9 @@ class GitSyncImpl
             }
         }
 
+        /** Keeps a Conflict, so that the user can still discard the unpushed commits. */
+        private fun SyncError?.keptConflict(): SyncError.Conflict? = this as? SyncError.Conflict
+
         private fun rebase(
             git: Git,
             upstream: ObjectId,
@@ -285,43 +282,35 @@ class GitSyncImpl
             }
         }
 
-        private fun syncError(
+        /** Only a push can be rejected for write access, so [clone] uses [remoteError] and not this function. */
+        private fun syncStepError(
             failure: Exception,
             command: String,
-        ): SyncError =
-            when {
-                failure is SyncError -> {
-                    failure
-                }
-
-                // JGit wraps this cause in InvalidRemoteException for a fetch and in TransportException for a push.
-                generateSequence<Throwable>(failure) { it.cause }.any { it is NoRemoteRepositoryException } -> {
-                    SyncError.RemoteNotFound()
-                }
-
-                failure is TransportException -> {
-                    val message = failure.message.orEmpty()
-                    when {
-                        message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true) -> {
-                            SyncError.RecoveryFailure(
-                                PUSH_REJECTED_MESSAGE,
-                            )
-                        }
-
-                        message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true) -> {
-                            SyncError.AuthFailure()
-                        }
-
-                        else -> {
-                            SyncError.RemoteUnreachable()
-                        }
-                    }
-                }
-
-                else -> {
-                    SyncError.RecoveryFailure("$command failed. try syncing again.")
-                }
+        ): SyncError {
+            if (failure is SyncError) return failure
+            val message = failure.message.orEmpty()
+            if (failure is TransportException &&
+                (message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true))
+            ) {
+                return SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
             }
+            return remoteError(failure) ?: SyncError.RecoveryFailure("$command failed. try syncing again.")
+        }
+
+        /** Returns null when the failure did not come from the remote. */
+        private fun remoteError(failure: Exception): SyncError? {
+            // JGit wraps this cause in InvalidRemoteException for a clone or a fetch, and in TransportException for a push.
+            if (generateSequence<Throwable>(failure) { it.cause }.any { it is NoRemoteRepositoryException }) {
+                return SyncError.RemoteNotFound()
+            }
+            if (failure !is TransportException) return null
+            val message = failure.message.orEmpty()
+            return if (message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true)) {
+                SyncError.AuthFailure()
+            } else {
+                SyncError.RemoteUnreachable()
+            }
+        }
 
         /** The time from [clock], in the millisecond precision of the stored sync time. */
         private fun now(): Instant = Instant.ofEpochMilli(clock.millis())
@@ -554,7 +543,7 @@ class GitSyncImpl
                                 }
                             }
                         state.update {
-                            it.copy(error = it.error as? SyncError.Conflict, completed = false)
+                            it.copy(error = it.error.keptConflict(), completed = false)
                         }
                         publishStatus(git)
                         FileCommitInfo(commit.name.take(7), Instant.ofEpochSecond(commit.commitTime.toLong()))
@@ -568,11 +557,18 @@ class GitSyncImpl
                     val remote = remoteBranch(git)
                     if (git.repository.resolve(remote.trackingRef) == git.repository.resolve(Constants.HEAD)) return@use
 
-                    state.update { it.copy(command = "git push ${remote.name}") }
+                    val command = "git push ${remote.name}"
+                    state.update { it.copy(command = command) }
                     try {
                         pushBranch(git, remote, remoteSshKey()?.let(::makeSshCallback))
                         recordSyncTime()
                         state.update { it.copy(error = null) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        val error = syncStepError(failure, command)
+                        state.update { it.copy(error = it.error.keptConflict() ?: error) }
+                        throw error
                     } finally {
                         withContext(NonCancellable) {
                             publishStatus(git)

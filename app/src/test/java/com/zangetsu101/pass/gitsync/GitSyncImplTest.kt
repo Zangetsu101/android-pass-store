@@ -4,6 +4,7 @@ package com.zangetsu101.pass.gitsync
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
+import com.sun.net.httpserver.HttpServer
 import com.zangetsu101.pass.decryption.ciphertextDigest
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
 import com.zangetsu101.pass.passstore.EntryWriter
@@ -20,7 +21,6 @@ import kotlinx.coroutines.test.runTest
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.RebaseResult
 import org.eclipse.jgit.api.errors.ConcurrentRefUpdateException
-import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.events.RefsChangedListener
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RepositoryState
@@ -33,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.net.InetSocketAddress
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -318,7 +319,7 @@ class GitSyncImplTest {
         }
 
     @Test
-    fun `a failed push keeps the edit as an unpushed commit`() =
+    fun `a push to a missing repository reports a missing remote repository and keeps the edit as an unpushed commit`() =
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
             val originalRemoteHead = head(remote.directory)
@@ -328,10 +329,10 @@ class GitSyncImplTest {
 
             val failure = runCatching { gitSync.push() }.exceptionOrNull()
 
-            assertEquals(TransportException::class, failure?.let { it::class })
+            assertEquals(SyncError.RemoteNotFound(), failure)
             val state = gitSync.syncState.value
             assertEquals(EDIT_UNPUSHED, state.status.unpushed)
-            assertEquals(null, state.error)
+            assertEquals(SyncError.RemoteNotFound(), state.error)
             assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
             assertEquals(commit.commitHash, head(repoDir).take(7))
             assertEquals(originalRemoteHead, head(remote.directory))
@@ -349,9 +350,55 @@ class GitSyncImplTest {
             val failure = runCatching { gitSync.push() }.exceptionOrNull()
 
             assertEquals(PUSH_REJECTED, failure)
+            assertEquals(PUSH_REJECTED, gitSync.syncState.value.error)
             assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
             assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
             assertEquals(remoteHead, head(remote.directory))
+        }
+
+    @Test
+    fun `a push to a remote that refuses the connection reports an unreachable remote`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            setPushUrl("git://127.0.0.1:1/store.git")
+
+            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+
+            assertEquals(SyncError.RemoteUnreachable(), failure)
+            assertEquals(SyncError.RemoteUnreachable(), gitSync.syncState.value.error)
+            assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+        }
+
+    @Test
+    fun `a push to a url that git does not support asks the user to sync again`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            setPushUrl("unsupported://127.0.0.1/store.git")
+
+            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+
+            val expected = SyncError.RecoveryFailure("git push origin failed. try syncing again.")
+            assertEquals(expected, failure)
+            assertEquals(expected, gitSync.syncState.value.error)
+        }
+
+    @Test
+    fun `a failed push replaces an earlier error that is not a conflict`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            setPushUrl(File(context.filesDir, "missing").toURI().toString())
+            assertEquals(SyncError.RemoteNotFound(), runCatching { gitSync.sync() }.exceptionOrNull())
+            val pushRemote = remote.fork()
+            setPushUrl(pushRemote.uri)
+            pushRemote.publish("other.gpg", "remote edit", "remote edit")
+
+            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+
+            assertEquals(PUSH_REJECTED, failure)
+            assertEquals(PUSH_REJECTED, gitSync.syncState.value.error)
         }
 
     @Test
@@ -522,6 +569,57 @@ class GitSyncImplTest {
             assertEquals(PUSH_REJECTED, gitSync.syncState.value.error)
             assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
             assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
+        }
+
+    @Test
+    fun `a clone of a missing repository reports a missing remote repository`() =
+        runTest {
+            val failure =
+                runCatching { gitSync.clone(File(context.filesDir, "missing").toURI().toString(), repoDir.toPath()) }.exceptionOrNull()
+
+            assertEquals(SyncError.RemoteNotFound(), failure)
+            assertFalse(repoDir.exists())
+        }
+
+    @Test
+    fun `a clone into a folder that is not empty reports a clone failure and keeps the folder`() =
+        runTest {
+            File(repoDir, "notes.txt").apply { parentFile?.mkdirs() }.writeText("notes")
+
+            val failure = runCatching { gitSync.clone(remote.uri, repoDir.toPath()) }.exceptionOrNull()
+
+            assertEquals(SyncError.CloneFailure::class, failure?.let { it::class })
+            assertEquals("notes", File(repoDir, "notes.txt").readText())
+        }
+
+    @Test
+    fun `a clone of a remote that refuses the connection reports an unreachable remote`() =
+        runTest {
+            val failure = runCatching { gitSync.clone("git://127.0.0.1:1/store.git", repoDir.toPath()) }.exceptionOrNull()
+
+            assertEquals(SyncError.RemoteUnreachable(), failure)
+            assertFalse(repoDir.exists())
+        }
+
+    @Test
+    fun `a clone that the remote refuses without credentials reports an auth failure`() =
+        runTest {
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { exchange ->
+                exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"git\"")
+                exchange.sendResponseHeaders(401, -1)
+                exchange.close()
+            }
+            server.start()
+            try {
+                val failure =
+                    runCatching { gitSync.clone("http://127.0.0.1:${server.address.port}/store.git", repoDir.toPath()) }.exceptionOrNull()
+
+                assertEquals(SyncError.AuthFailure(), failure)
+                assertFalse(repoDir.exists())
+            } finally {
+                server.stop(0)
+            }
         }
 
     @Test
