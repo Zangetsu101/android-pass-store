@@ -1,34 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.onboarding.gpgimport
 
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import com.zangetsu101.pass.keymanagement.crypto.PlainCryptoStore
 import com.zangetsu101.pass.keymanagement.gpg.GpgImportCandidate
-import com.zangetsu101.pass.keymanagement.gpg.GpgImportReader
-import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
-import com.zangetsu101.pass.keymanagement.gpg.KeyImportError
+import com.zangetsu101.pass.keymanagement.gpg.GpgImportReaderImpl
+import com.zangetsu101.pass.keymanagement.gpg.GpgKeyInspector
+import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.EncryptionSubkeyValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.GpgImportValidationId
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PassphraseProtectionValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PrivateKeyMaterialValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.ReusableGitSshSubkeyValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.SubkeyValidityValidation
+import com.zangetsu101.pass.onboarding.gpgimport.StepStatus.FAILED
+import com.zangetsu101.pass.onboarding.gpgimport.StepStatus.NEUTRAL
+import com.zangetsu101.pass.onboarding.gpgimport.StepStatus.NOT_CHECKED
+import com.zangetsu101.pass.onboarding.gpgimport.StepStatus.PASSED
 import com.zangetsu101.pass.preferences.AppPreferences
+import com.zangetsu101.pass.testing.EncryptionSubkey
+import com.zangetsu101.pass.testing.GPG_KEY_CREATED
+import com.zangetsu101.pass.testing.InMemoryCryptoStore
+import com.zangetsu101.pass.testing.armoredKey
+import com.zangetsu101.pass.testing.testAppPreferences
 import com.zangetsu101.pass.validation.Validation
 import com.zangetsu101.pass.validation.ValidationDescriptor
 import com.zangetsu101.pass.validation.ValidationResult
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -36,39 +45,23 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GpgImportViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
-    private val gpgKeyStore = mockk<GpgKeyStore>()
-    private val importReader = mockk<GpgImportReader>()
-    private val encryptionSubkeyValidation = mockk<EncryptionSubkeyValidation>()
-    private val subkeyValidityValidation = mockk<SubkeyValidityValidation>()
-    private val privateKeyMaterialValidation = mockk<PrivateKeyMaterialValidation>()
-    private val passphraseProtectionValidation = mockk<PassphraseProtectionValidation>()
-    private val reusableGitSshSubkeyValidation = mockk<ReusableGitSshSubkeyValidation>()
-    private val appPreferences = mockk<AppPreferences>(relaxed = true)
-    private val candidate = GpgImportCandidate("key", mockk<PGPSecretKeyRing>())
-    private lateinit var viewModel: GpgImportViewModel
+
+    @TempDir
+    lateinit var tempDir: File
 
     @BeforeEach
     fun setup() {
         Dispatchers.setMain(testDispatcher)
-        stubValidationDescriptors()
-        viewModel =
-            GpgImportViewModel(
-                gpgKeyStore,
-                importReader,
-                setOf<Validation<GpgImportCandidate, GpgImportValidationId>>(
-                    encryptionSubkeyValidation,
-                    subkeyValidityValidation,
-                    privateKeyMaterialValidation,
-                    passphraseProtectionValidation,
-                    reusableGitSshSubkeyValidation,
-                ),
-                appPreferences,
-                testDispatcher,
-            )
     }
 
     @AfterEach
@@ -76,233 +69,280 @@ class GpgImportViewModelTest {
         Dispatchers.resetMain()
     }
 
-    @Test
-    fun `setGpgKeyText updates gpgKeyText and clears error imported flag and modal`() {
-        viewModel.importGpgKey()
-        viewModel.setGpgKeyText("foo")
+    private inner class ImportFixture(
+        scope: TestScope,
+        cryptoStore: PlainCryptoStore = InMemoryCryptoStore(),
+        encryptionSubkeyValidation: Validation<GpgImportCandidate, GpgImportValidationId> =
+            EncryptionSubkeyValidation(GpgKeyInspector()),
+        val preferences: AppPreferences = scope.testAppPreferences(tempDir),
+    ) {
+        val keyStore = GpgKeyStoreImpl(cryptoStore)
+        val viewModel =
+            GpgImportViewModel(
+                keyStore,
+                GpgImportReaderImpl(),
+                setOf(
+                    encryptionSubkeyValidation,
+                    SubkeyValidityValidation(GpgKeyInspector()),
+                    PrivateKeyMaterialValidation(GpgKeyInspector()),
+                    PassphraseProtectionValidation(),
+                    ReusableGitSshSubkeyValidation(GpgKeyInspector()),
+                ),
+                preferences,
+                testDispatcher,
+            )
+        val state get() = viewModel.state.value
 
-        val state = viewModel.state.value
-        assertEquals("foo", state.gpgKeyText)
-        assertNull(state.gpgImportError)
-        assertFalse(state.gpgImported)
-        assertNull(state.importModal)
+        fun start(armoredKey: String) {
+            viewModel.setGpgKeyText(armoredKey)
+            viewModel.importGpgKey()
+        }
+
+        suspend fun gpgImported() = preferences.gpgImported.first()
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("rejections")
+    fun `a rejected key fails its checklist group and is not stored`(
+        case: String,
+        armoredKey: String,
+        statuses: List<StepStatus>,
+        title: String,
+    ) = runTest(testDispatcher) {
+        val import = ImportFixture(this)
+
+        import.start(armoredKey)
+        advanceUntilIdle()
+
+        assertEquals(ModalPhase.FAILED, import.state.importModal?.phase)
+        assertEquals(statuses, import.state.importModal?.statuses())
+        assertEquals(title, import.state.gpgImportError?.title)
+        assertFalse(import.state.gpgImported)
+        assertFalse(import.keyStore.exists())
+        assertFalse(import.gpgImported())
     }
 
     @Test
-    fun `binary armor failure shows malformed key failure`() =
+    fun `an expired encryption subkey names the subkey in the error`() =
         runTest(testDispatcher) {
-            every { importReader.armor(any()) } throws KeyImportError.Malformed()
+            val import = ImportFixture(this)
 
-            viewModel.setGpgKeyFromBytes(byteArrayOf(0))
-            advanceUntilIdle()
-
-            val state = viewModel.state.value
-            assertEquals(ModalPhase.FAILED, state.importModal?.phase)
-            assertEquals(
-                StepStatus.FAILED,
-                state.importModal!!.group(ChecklistGroupId.SECRET_KEY_RECOGNIZED).status,
-            )
-            assertEquals("unrecognized key", state.gpgImportError?.title)
-        }
-
-    @Test
-    fun `importGpgKey success completes checklist and persists via appPreferences`() =
-        runTest(testDispatcher) {
-            stubSuccessfulImport(hasAuthSubkey = false)
-            coEvery { appPreferences.setGpgImported(true) } returns mockk<Preferences>()
-
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
-            advanceUntilIdle()
-
-            val state = viewModel.state.value
-            assertTrue(state.gpgImported)
-            assertNull(state.gpgImportError)
-            val modal = state.importModal!!
-            assertEquals(ModalPhase.SUCCESS, modal.phase)
-            assertTrue(
-                modal.groups
-                    .filterNot { it.id in setOf(ChecklistGroupId.GITHUB_SSH_KEY_REUSABLE, ChecklistGroupId.STORED_SECURELY) }
-                    .all { it.status == StepStatus.PASSED },
-            )
-            assertEquals(StepStatus.NEUTRAL, modal.group(ChecklistGroupId.GITHUB_SSH_KEY_REUSABLE).status)
-            assertEquals(StepStatus.PASSED, modal.group(ChecklistGroupId.STORED_SECURELY).status)
-            coVerify { appPreferences.setGpgImported(true) }
-        }
-
-    @Test
-    fun `parse failure fails secret key row and leaves later rows not checked`() =
-        runTest(testDispatcher) {
-            every { importReader.parseCandidate(any()) } throws KeyImportError.Malformed()
-
-            viewModel.setGpgKeyText("invalid")
-            viewModel.importGpgKey()
-            advanceUntilIdle()
-
-            val state = viewModel.state.value
-            val modal = state.importModal!!
-            assertEquals(ModalPhase.FAILED, modal.phase)
-            assertEquals(StepStatus.FAILED, modal.group(ChecklistGroupId.SECRET_KEY_RECOGNIZED).status)
-            assertEquals(StepStatus.NOT_CHECKED, modal.group(ChecklistGroupId.DECRYPTION_KEY_USABLE).status)
-            assertEquals("unrecognized key", state.gpgImportError?.title)
-        }
-
-    @Test
-    fun `importGpgKey with auth subkey marks optional row passed`() =
-        runTest(testDispatcher) {
-            stubSuccessfulImport(hasAuthSubkey = true)
-            coEvery { appPreferences.setGpgImported(true) } returns mockk<Preferences>()
-
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
+            import.start(armoredKey(encryptionSubkey = EncryptionSubkey.EXPIRED))
             advanceUntilIdle()
 
             assertEquals(
-                StepStatus.PASSED,
-                viewModel.state.value.importModal!!
-                    .group(ChecklistGroupId.GITHUB_SSH_KEY_REUSABLE)
-                    .status,
+                ImportError(
+                    "encryption key expired",
+                    "your encryption key (F6AD8F02) is expired or revoked. renew it in gpg, then re-export with --export-secret-subkeys.",
+                ),
+                import.state.gpgImportError,
             )
         }
 
     @Test
-    fun `unexpected validation failure fails its checklist group`() =
+    fun `a binary key that is not a secret key shows the malformed key failure`() =
         runTest(testDispatcher) {
-            every { importReader.parseCandidate(any()) } returns candidate
-            every { encryptionSubkeyValidation.validate(candidate) } throws RuntimeException("boom")
+            val import = ImportFixture(this)
 
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
+            import.viewModel.setGpgKeyFromBytes(byteArrayOf(0))
             advanceUntilIdle()
 
-            val state = viewModel.state.value
-            assertEquals(ModalPhase.FAILED, state.importModal?.phase)
-            assertEquals(
-                StepStatus.FAILED,
-                state.importModal!!.group(ChecklistGroupId.DECRYPTION_KEY_USABLE).status,
-            )
-            assertEquals("validation failed", state.gpgImportError?.title)
+            assertEquals(ModalPhase.FAILED, import.state.importModal?.phase)
+            assertEquals(listOf(FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED), import.state.importModal?.statuses())
+            assertEquals("unrecognized key", import.state.gpgImportError?.title)
         }
 
     @Test
-    fun `importGpgKey throws NoPassphrase fails passphrase row and keeps later rows not checked`() =
+    fun `a valid key passes the checklist and is stored and marked imported`() =
         runTest(testDispatcher) {
-            every { importReader.parseCandidate(any()) } returns candidate
-            every { encryptionSubkeyValidation.validate(candidate) } returns ValidationResult.Passed
-            every { subkeyValidityValidation.validate(candidate) } returns ValidationResult.Passed
-            every { privateKeyMaterialValidation.validate(candidate) } returns ValidationResult.Passed
-            every { passphraseProtectionValidation.validate(candidate) } returns ValidationResult.Failed(KeyImportError.NoPassphrase())
+            val import = ImportFixture(this)
+            val armored = armoredKey()
 
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
+            import.start(armored)
             advanceUntilIdle()
 
-            val modal = viewModel.state.value.importModal!!
-            assertEquals(
-                ModalPhase.FAILED,
-                viewModel.state.value.importModal
-                    ?.phase,
-            )
-            assertEquals(StepStatus.FAILED, modal.group(ChecklistGroupId.PASSPHRASE_PROTECTED).status)
-            assertEquals(StepStatus.NOT_CHECKED, modal.group(ChecklistGroupId.GITHUB_SSH_KEY_REUSABLE).status)
-            assertEquals(StepStatus.NOT_CHECKED, modal.group(ChecklistGroupId.STORED_SECURELY).status)
-            assertFalse(viewModel.state.value.gpgImported)
+            assertEquals(ModalPhase.SUCCESS, import.state.importModal?.phase)
+            assertEquals(listOf(PASSED, PASSED, PASSED, NEUTRAL, PASSED), import.state.importModal?.statuses())
+            assertNull(import.state.gpgImportError)
+            assertTrue(import.state.gpgImported)
+            assertEquals(armored, String(import.keyStore.get(), Charsets.UTF_8))
+            assertTrue(import.gpgImported())
         }
 
     @Test
-    fun `cancel closes modal and ignores later result`() =
+    fun `a key with an ed25519 auth subkey passes the github ssh key group`() =
         runTest(testDispatcher) {
-            every { importReader.parseCandidate(any()) } returns candidate
+            val import = ImportFixture(this)
 
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
-            viewModel.cancelImport()
+            import.start(armoredKey(authSubkeyDates = listOf(GPG_KEY_CREATED)))
             advanceUntilIdle()
 
-            assertNull(viewModel.state.value.importModal)
-            assertFalse(viewModel.state.value.gpgImported)
-            coVerify(exactly = 0) { appPreferences.setGpgImported(true) }
+            assertEquals(listOf(PASSED, PASSED, PASSED, PASSED, PASSED), import.state.importModal?.statuses())
         }
 
     @Test
-    fun `key store failure fails store row and attempts cleanup`() =
+    fun `a validation that throws fails its checklist group`() =
         runTest(testDispatcher) {
-            stubSuccessfulImport(hasAuthSubkey = false)
-            every { gpgKeyStore.storeImportedGpgKey("key") } throws RuntimeException("boom")
-            every { gpgKeyStore.delete() } returns Unit
+            val import = ImportFixture(this, encryptionSubkeyValidation = ThrowingEncryptionSubkeyValidation)
 
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
+            import.start(armoredKey())
             advanceUntilIdle()
 
-            val state = viewModel.state.value
-            assertEquals(ModalPhase.FAILED, state.importModal?.phase)
-            assertEquals(
-                StepStatus.FAILED,
-                state.importModal!!.group(ChecklistGroupId.STORED_SECURELY).status,
-            )
-            assertEquals("could not save key", state.gpgImportError?.title)
-            verify { gpgKeyStore.delete() }
+            assertEquals(ModalPhase.FAILED, import.state.importModal?.phase)
+            assertEquals(listOf(PASSED, FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED), import.state.importModal?.statuses())
+            assertEquals("validation failed", import.state.gpgImportError?.title)
+            assertFalse(import.keyStore.exists())
         }
 
     @Test
-    fun `prefs failure fails store row and cleans up key blob`() =
+    fun `a key store failure fails the store group and marks nothing imported`() =
         runTest(testDispatcher) {
-            stubSuccessfulImport(hasAuthSubkey = false)
-            coEvery { appPreferences.setGpgImported(true) } throws RuntimeException("boom")
-            every { gpgKeyStore.delete() } returns Unit
+            val import = ImportFixture(this, cryptoStore = FailingCryptoStore())
 
-            viewModel.setGpgKeyText("key")
-            viewModel.importGpgKey()
+            import.start(armoredKey())
             advanceUntilIdle()
 
-            val storeRow =
-                viewModel.state.value.importModal!!
-                    .group(ChecklistGroupId.STORED_SECURELY)
-            assertEquals(
-                ModalPhase.FAILED,
-                viewModel.state.value.importModal
-                    ?.phase,
-            )
-            assertEquals(StepStatus.FAILED, storeRow.status)
-            assertFalse(viewModel.state.value.gpgImported)
-            verify { gpgKeyStore.delete() }
+            assertEquals(ModalPhase.FAILED, import.state.importModal?.phase)
+            assertEquals(listOf(PASSED, PASSED, PASSED, NEUTRAL, FAILED), import.state.importModal?.statuses())
+            assertEquals("could not save key", import.state.gpgImportError?.title)
+            assertFalse(import.state.gpgImported)
+            assertFalse(import.gpgImported())
         }
 
     @Test
-    fun `choose another key clears modal and input`() {
-        viewModel.setGpgKeyText("key")
-        viewModel.importGpgKey()
+    fun `a preferences failure fails the store group and deletes the stored key`() =
+        runTest(testDispatcher) {
+            val import = ImportFixture(this, preferences = AppPreferences(ReadOnlyDataStore))
 
-        viewModel.chooseAnotherKey()
+            import.start(armoredKey())
+            advanceUntilIdle()
 
-        assertEquals("", viewModel.state.value.gpgKeyText)
-        assertNull(viewModel.state.value.importModal)
+            assertEquals(ModalPhase.FAILED, import.state.importModal?.phase)
+            assertEquals(listOf(PASSED, PASSED, PASSED, NEUTRAL, FAILED), import.state.importModal?.statuses())
+            assertEquals("could not save key", import.state.gpgImportError?.title)
+            assertFalse(import.state.gpgImported)
+            assertFalse(import.keyStore.exists())
+        }
+
+    @Test
+    fun `cancel during a check closes the modal and the import does not continue`() =
+        runTest(testDispatcher) {
+            val import = ImportFixture(this)
+            import.start(armoredKey())
+            import.viewModel.state.first { it.importModal?.statuses()?.get(1) == StepStatus.RUNNING }
+
+            import.viewModel.cancelImport()
+            advanceUntilIdle()
+
+            assertNull(import.state.importModal)
+            assertFalse(import.state.gpgImported)
+            assertFalse(import.keyStore.exists())
+            assertFalse(import.gpgImported())
+        }
+
+    @Test
+    fun `new key text clears the error and the modal of a failed import`() =
+        runTest(testDispatcher) {
+            val import = ImportFixture(this)
+            import.start("not a pgp key at all")
+            advanceUntilIdle()
+
+            import.viewModel.setGpgKeyText("foo")
+
+            assertEquals(GpgImportUiState(gpgKeyText = "foo"), import.state)
+        }
+
+    @Test
+    fun `new key text clears the imported flag and the modal of a successful import`() =
+        runTest(testDispatcher) {
+            val import = ImportFixture(this)
+            import.start(armoredKey())
+            advanceUntilIdle()
+            assertTrue(import.state.gpgImported)
+
+            import.viewModel.setGpgKeyText("foo")
+
+            assertEquals(GpgImportUiState(gpgKeyText = "foo"), import.state)
+        }
+
+    @Test
+    fun `choose another key clears the modal and the input`() =
+        runTest(testDispatcher) {
+            val import = ImportFixture(this)
+            import.start(armoredKey())
+
+            import.viewModel.chooseAnotherKey()
+
+            assertEquals("", import.state.gpgKeyText)
+            assertNull(import.state.importModal)
+        }
+
+    private fun ImportModalState.statuses(): List<StepStatus> = groups.map { it.status }
+
+    private object ThrowingEncryptionSubkeyValidation : Validation<GpgImportCandidate, GpgImportValidationId> {
+        override val descriptor = ValidationDescriptor(GpgImportValidationId.ENCRYPTION_SUBKEY, required = true)
+
+        override fun validate(candidate: GpgImportCandidate): ValidationResult = throw IllegalStateException("boom")
     }
 
-    private fun ImportModalState.group(id: ChecklistGroupId): ChecklistGroup = groups.first { it.id == id }
-
-    private fun stubValidationDescriptors() {
-        every { encryptionSubkeyValidation.descriptor } returns
-            ValidationDescriptor(GpgImportValidationId.ENCRYPTION_SUBKEY, true)
-        every { subkeyValidityValidation.descriptor } returns
-            ValidationDescriptor(GpgImportValidationId.SUBKEY_VALIDITY, true)
-        every { privateKeyMaterialValidation.descriptor } returns
-            ValidationDescriptor(GpgImportValidationId.PRIVATE_KEY_MATERIAL, true)
-        every { passphraseProtectionValidation.descriptor } returns
-            ValidationDescriptor(GpgImportValidationId.PASSPHRASE_PROTECTION, true)
-        every { reusableGitSshSubkeyValidation.descriptor } returns
-            ValidationDescriptor(GpgImportValidationId.REUSABLE_GIT_SSH_SUBKEY, false)
+    /** A Keystore that cannot save. */
+    private class FailingCryptoStore : PlainCryptoStore by InMemoryCryptoStore() {
+        override fun store(data: ByteArray) = throw IOException("keystore unavailable")
     }
 
-    private fun stubSuccessfulImport(hasAuthSubkey: Boolean) {
-        every { importReader.parseCandidate(any()) } returns candidate
-        every { encryptionSubkeyValidation.validate(candidate) } returns ValidationResult.Passed
-        every { subkeyValidityValidation.validate(candidate) } returns ValidationResult.Passed
-        every { privateKeyMaterialValidation.validate(candidate) } returns ValidationResult.Passed
-        every { passphraseProtectionValidation.validate(candidate) } returns ValidationResult.Passed
-        every { reusableGitSshSubkeyValidation.validate(candidate) } returns
-            if (hasAuthSubkey) ValidationResult.Passed else ValidationResult.Neutral
-        every { gpgKeyStore.storeImportedGpgKey("key") } returns Unit
+    /** A preferences file that can be read but not written. */
+    private object ReadOnlyDataStore : DataStore<Preferences> {
+        override val data = flowOf(emptyPreferences())
+
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw IOException("disk full")
+    }
+
+    companion object {
+        @JvmStatic
+        fun rejections(): List<Arguments> =
+            listOf(
+                Arguments.of(
+                    "malformed text",
+                    "not a pgp key at all",
+                    listOf(FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED),
+                    "unrecognized key",
+                ),
+                Arguments.of(
+                    "no encryption subkey",
+                    armoredKey(encryptionSubkey = EncryptionSubkey.NONE),
+                    listOf(PASSED, FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED),
+                    "no encryption key",
+                ),
+                Arguments.of(
+                    "expired encryption subkey",
+                    armoredKey(encryptionSubkey = EncryptionSubkey.EXPIRED),
+                    listOf(PASSED, FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED),
+                    "encryption key expired",
+                ),
+                Arguments.of(
+                    "encryption subkey without private key",
+                    armoredKey(encryptionSubkey = EncryptionSubkey.STUB),
+                    listOf(PASSED, FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED),
+                    "private key missing",
+                ),
+                Arguments.of(
+                    "no passphrase",
+                    armoredKey(passphrase = null),
+                    listOf(PASSED, PASSED, FAILED, NOT_CHECKED, NOT_CHECKED),
+                    "key not protected",
+                ),
+                Arguments.of(
+                    "expired encryption subkey and no passphrase",
+                    armoredKey(passphrase = null, encryptionSubkey = EncryptionSubkey.EXPIRED),
+                    listOf(PASSED, FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED),
+                    "encryption key expired",
+                ),
+                Arguments.of(
+                    "no encryption subkey and no passphrase",
+                    armoredKey(passphrase = null, encryptionSubkey = EncryptionSubkey.NONE),
+                    listOf(PASSED, FAILED, NOT_CHECKED, NOT_CHECKED, NOT_CHECKED),
+                    "no encryption key",
+                ),
+            )
     }
 }
