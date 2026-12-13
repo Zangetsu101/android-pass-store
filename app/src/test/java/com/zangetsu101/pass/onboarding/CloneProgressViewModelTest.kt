@@ -2,51 +2,88 @@
 package com.zangetsu101.pass.onboarding
 
 import android.content.Context
-import com.zangetsu101.pass.gitsync.GitSync
-import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.mockk
+import androidx.datastore.preferences.core.edit
+import androidx.test.core.app.ApplicationProvider
+import com.zangetsu101.pass.gitsync.LocalRemote
+import com.zangetsu101.pass.gitsync.gitSyncDataStore
+import com.zangetsu101.pass.testing.testAppPreferences
+import com.zangetsu101.pass.testing.testSshKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import org.eclipse.jgit.lib.ProgressMonitor
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Test
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
 class CloneProgressViewModelTest {
-    private val testDispatcher = UnconfinedTestDispatcher()
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
-    @BeforeEach
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private lateinit var context: Context
+    private lateinit var remote: LocalRemote
+
+    @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        context = ApplicationProvider.getApplicationContext()
+        remote = LocalRemote(context)
+        remote.publish("web/github.com/alice.gpg", "ciphertext", "initial")
     }
 
-    @AfterEach
+    @After
     fun teardown() {
-        Dispatchers.resetMain()
+        try {
+            runBlocking { context.gitSyncDataStore.edit { it.clear() } }
+            File(context.filesDir, "repo").deleteRecursively()
+        } finally {
+            remote.close()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
-    fun `the clone log shows the git progress tasks in lowercase`() =
+    fun `a clone logs the git progress tasks in lowercase and saves the remote url`() =
         runTest(testDispatcher) {
-            val context = mockk<Context> { every { filesDir } returns File("/tmp") }
-            val gitSync = mockk<GitSync>()
-            coEvery { gitSync.clone(any(), any(), any(), any()) } answers {
-                arg<ProgressMonitor>(3).beginTask("Receiving objects", 10)
-            }
+            val preferences = testAppPreferences(tempFolder.root)
+            val remoteUrl = remote.uri.removeSuffix("/")
 
-            val vm = CloneProgressViewModel("https://github.com/user/pass-store.git", context, mockk(), gitSync, mockk(relaxed = true))
+            val vm = CloneProgressViewModel(remoteUrl, context, testSshKeyStore(), remote.gitSync(), preferences)
+            val state = vm.state.first { !it.cloning }
 
+            assertTrue(state.cloneComplete)
+            assertNull(state.cloneError)
+            assertEquals(LogEntry.Simple("cloning into '${remote.directory.name}'..."), state.logs.first())
+            val progress = state.logs.drop(1).map { it as LogEntry.Progress }
             assertEquals(
-                listOf(LogEntry.Simple("cloning into 'pass-store'..."), LogEntry.Progress("receiving objects", 0, 10)),
-                vm.state.value.logs,
+                listOf(
+                    "remote: counting objects",
+                    "remote: finding sources",
+                    "remote: getting sizes",
+                    "receiving objects",
+                    "updating references",
+                    "checking out files",
+                ),
+                progress.map { it.name },
             )
+            // One commit, three trees and one blob.
+            assertEquals(LogEntry.Progress("receiving objects", 5, 5), progress[3])
+            assertTrue(File(context.filesDir, "repo/web/github.com/alice.gpg").isFile)
+            assertEquals(remoteUrl, preferences.remoteUrl.first())
         }
 }
