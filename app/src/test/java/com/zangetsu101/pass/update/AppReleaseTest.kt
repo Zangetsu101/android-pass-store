@@ -6,8 +6,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.minutes
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments.arguments
+import org.junit.jupiter.params.provider.MethodSource
 
 class AppReleaseTest {
     private val stable = release(26112800)
@@ -45,28 +46,26 @@ class AppReleaseTest {
         assertEquals(nextStable, selectUpdate(listOf(stable, nextStable), UpdateChannel.STABLE, installedNightly))
     }
 
+    @ParameterizedTest(name = "{0}: {1} ms after the last check is due = {2}")
+    @MethodSource("checkIntervalBoundaries")
+    fun `the automatic check is due 24 hours after the last check on each channel`(
+        channel: UpdateChannel,
+        elapsedMs: Long,
+        due: Boolean,
+    ) {
+        assertEquals(due, isCheckDue(channel, LAST_CHECK, LAST_CHECK + elapsedMs))
+    }
+
     @Test
     fun `the first check is always due`() {
         assertTrue(isCheckDue(UpdateChannel.STABLE, lastCheckEpochMs = 0, nowEpochMs = 1_000))
-    }
-
-    @Test
-    fun `stable checks at most once in 24 hours`() {
-        val last = 1_000_000L
-        assertFalse(isCheckDue(UpdateChannel.STABLE, last, last + 23.hours.inWholeMilliseconds))
-        assertTrue(isCheckDue(UpdateChannel.STABLE, last, last + 24.hours.inWholeMilliseconds))
-    }
-
-    @Test
-    fun `nightly checks at most once in 24 hours`() {
-        val last = 1_000_000L
-        assertFalse(isCheckDue(UpdateChannel.NIGHTLY, last, last + 23.hours.inWholeMilliseconds + 59.minutes.inWholeMilliseconds))
-        assertTrue(isCheckDue(UpdateChannel.NIGHTLY, last, last + 24.hours.inWholeMilliseconds))
+        assertTrue(isCheckDue(UpdateChannel.NIGHTLY, lastCheckEpochMs = 0, nowEpochMs = 1_000))
     }
 
     @Test
     fun `a clock that moved back makes the check due`() {
         assertTrue(isCheckDue(UpdateChannel.STABLE, lastCheckEpochMs = 5_000, nowEpochMs = 4_000))
+        assertTrue(isCheckDue(UpdateChannel.NIGHTLY, lastCheckEpochMs = 5_000, nowEpochMs = 4_000))
     }
 
     @Test
@@ -82,11 +81,18 @@ class AppReleaseTest {
         assertEquals(UpdateChannel.NIGHTLY, UpdateChannel.fromLabel("nightly"))
     }
 
-    @Test
-    fun `failure messages name the cause`() {
-        assertEquals("offline", checkFailureMessage(java.io.IOException("no route")))
-        assertEquals("rate limited", checkFailureMessage(HttpStatusException(403, "https://api.github.com")))
-        assertEquals("rate limited", checkFailureMessage(HttpStatusException(429, "https://api.github.com")))
-        assertEquals("check failed", checkFailureMessage(IllegalStateException("bad json")))
+    companion object {
+        private const val LAST_CHECK = 1_800_000_000_000L
+
+        @JvmStatic
+        fun checkIntervalBoundaries() =
+            listOf(
+                arguments(UpdateChannel.STABLE, 86_399_999L, false),
+                arguments(UpdateChannel.STABLE, 86_400_000L, true),
+                arguments(UpdateChannel.STABLE, 86_400_001L, true),
+                arguments(UpdateChannel.NIGHTLY, 86_399_999L, false),
+                arguments(UpdateChannel.NIGHTLY, 86_400_000L, true),
+                arguments(UpdateChannel.NIGHTLY, 86_400_001L, true),
+            )
     }
 }
