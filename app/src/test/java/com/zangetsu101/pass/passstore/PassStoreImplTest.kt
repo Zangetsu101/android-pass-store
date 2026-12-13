@@ -1,272 +1,152 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.passstore
 
-import android.content.Context
-import androidx.datastore.preferences.core.edit
-import androidx.test.core.app.ApplicationProvider
-import com.zangetsu101.pass.gitsync.ContextRepositoryLocation
-import com.zangetsu101.pass.gitsync.gitSyncDataStore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Before
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import java.io.File
+import java.nio.file.Files
 
-@RunWith(RobolectricTestRunner::class)
 class PassStoreImplTest {
-    private lateinit var context: Context
-    private lateinit var store: PassStoreImpl
-    private lateinit var repoDir: File
+    @TempDir lateinit var root: File
 
-    @Before
-    fun setup() {
-        context = ApplicationProvider.getApplicationContext()
-        runBlocking { context.gitSyncDataStore.edit { it.clear() } }
-        store = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO)
-        repoDir = File(context.filesDir, "repo")
-        repoDir.deleteRecursively()
-        repoDir.mkdirs()
+    private val store by lazy { PassStoreImpl({ root }, Dispatchers.IO) }
+
+    private fun addFile(path: String) {
+        File(root, path).apply { parentFile?.mkdirs() }.writeText("ciphertext")
     }
 
-    private fun createGpgFile(relativePath: String) {
-        val file = File(repoDir, relativePath)
-        file.parentFile?.mkdirs()
-        file.writeText("dummy")
+    private suspend fun index(vararg paths: String) {
+        paths.forEach(::addFile)
+        store.buildIndex()
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(
+        nullValues = ["null"],
+        value = [
+            "web/github.com/alice.gpg,          false, github.com,   alice",
+            "github.com.gpg,                    false, null,         github.com",
+            "cards/visa/my-card.gpg,            true,  visa,         my-card",
+            "cards/my-card.gpg,                 true,  null,         my-card",
+            "finance/cards/visa/my-card.gpg,    true,  visa,         my-card",
+            "finance/cards/my-card.gpg,         true,  null,         my-card",
+            "finance/credit-cards/visa/trip.gpg, true, visa,         trip",
+            "finance/cards/personal/visa/a.gpg, true,  visa,         a",
+            "cards/personal/credit-cards/a.gpg, true,  credit-cards, a",
+            "finance/Cards/visa/my-card.gpg,    false, visa,         my-card",
+            "finance/giftcards/visa/my-card.gpg, false, visa,        my-card",
+        ],
+    )
+    fun `the index takes the domain, the username and the Card Entry flag from the path`(
+        path: String,
+        isCard: Boolean,
+        domain: String?,
+        username: String,
+    ) = runTest {
+        addFile(path)
+
+        val entry = store.buildIndex().single()
+
+        assertEquals(PassEntry(path, domain, username, File(root, path), isCard), entry)
     }
 
     @Test
-    fun `readEntry finds a saved card before the index is built`() =
-        runBlocking {
-            createGpgFile("cards/visa/personal.gpg")
-            val entry = requireNotNull(store.readEntry("cards/visa/personal.gpg"))
-            assertTrue(entry.isCard)
-            assertEquals("visa", entry.domain)
-            assertEquals("personal", entry.username)
-            assertTrue(store.index.value.isEmpty())
-            assertNull(store.readEntry("cards/visa/missing.gpg"))
-            assertNull(store.readEntry("../outside.gpg"))
-        }
+    fun `the index lists only gpg files and every visible folder`() =
+        runTest {
+            index("web/github.com/alice.gpg", "README.md", "shared/.gpg-id", ".git/refs/heads/main")
 
-    @Test
-    fun `buildIndex parses two-level path correctly`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            val entries = store.buildIndex()
-
-            val entry = entries.single { it.username == "alice" }
-            assertEquals("github.com", entry.domain)
-            assertEquals("alice", entry.username)
-            assertEquals("web/github.com/alice.gpg", entry.path)
-        }
-
-    @Test
-    fun `the index includes folders without entries and skips hidden folders`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            createGpgFile("shared/.gpg-id")
-            createGpgFile(".git/refs/heads/main")
-            store.buildIndex()
-
+            assertEquals(listOf("web/github.com/alice.gpg"), store.index.value.map { it.path })
             assertEquals(setOf("web", "web/github.com", "shared"), store.folders.value)
         }
 
     @Test
-    fun `buildIndex recognizes a Card Entry beneath organizational directories`() =
-        runBlocking {
-            createGpgFile("finance/cards/visa/my-card.gpg")
+    fun `readEntry reads an entry before the index is built`() =
+        runTest {
+            addFile("cards/visa/personal.gpg")
 
-            val entry = store.buildIndex().single()
+            val entry = store.readEntry("cards/visa/personal.gpg")
 
-            assertTrue(entry.isCard)
-            assertEquals("visa", entry.domain)
-            assertEquals("my-card", entry.username)
+            assertEquals(
+                PassEntry("cards/visa/personal.gpg", "visa", "personal", File(root, "cards/visa/personal.gpg"), isCard = true),
+                entry,
+            )
+            assertEquals(emptyList<PassEntry>(), store.index.value)
         }
 
     @Test
-    fun `buildIndex recognizes credit-cards marker beneath organizational directories`() =
-        runBlocking {
-            createGpgFile("finance/credit-cards/mastercard/travel.gpg")
+    fun `readEntry finds no entry at a missing path, outside the store or through a symlink`() =
+        runTest {
+            addFile("web/github.com/alice.gpg")
+            File(root, "web/link.com").mkdirs()
+            Files.createSymbolicLink(File(root, "web/link.com/alice.gpg").toPath(), File(root, "web/github.com/alice.gpg").toPath())
 
-            val entry = store.buildIndex().single()
-
-            assertTrue(entry.isCard)
-            assertEquals("mastercard", entry.domain)
-            assertEquals("travel", entry.username)
+            assertNull(store.readEntry("web/github.com/missing.gpg"))
+            assertNull(store.readEntry("../outside.gpg"))
+            assertNull(store.readEntry("web/link.com/alice.gpg"))
         }
 
     @Test
-    fun `buildIndex treats card markers as case-sensitive`() =
-        runBlocking {
-            createGpgFile("finance/Cards/visa/my-card.gpg")
+    fun `resolve returns only the entries of an exact domain match`() =
+        runTest {
+            index("web/github.com/alice.gpg", "web/gist.github.com/bob.gpg")
 
-            val entry = store.buildIndex().single()
-
-            assertTrue(!entry.isCard)
-            assertEquals("visa", entry.domain)
-            assertEquals("my-card", entry.username)
+            assertEquals(listOf("web/gist.github.com/bob.gpg"), store.resolve("Gist.GitHub.com").map { it.path })
         }
 
     @Test
-    fun `buildIndex discards organization after a nested card marker`() =
-        runBlocking {
-            createGpgFile("finance/cards/personal/visa/my-card.gpg")
+    fun `resolve matches a parent domain only at a dot`() =
+        runTest {
+            index("web/github.com/alice.gpg", "web/hub.com/bob.gpg")
 
-            val entry = store.buildIndex().single()
-
-            assertTrue(entry.isCard)
-            assertEquals("visa", entry.domain)
-            assertEquals("my-card", entry.username)
+            assertEquals(listOf("web/github.com/alice.gpg"), store.resolve("api.github.com").map { it.path })
+            assertEquals(emptyList<String>(), store.resolve("notgithub.com").map { it.path })
         }
 
     @Test
-    fun `buildIndex continues to recognize root card marker`() =
-        runBlocking {
-            createGpgFile("cards/visa/my-card.gpg")
+    fun `resolveByPackage matches reversed domains at a dot, with the longest domain first`() =
+        runTest {
+            index(
+                "web/beta.android.github.com/dan.gpg",
+                "web/android.github.com/bob.gpg",
+                "web/github.com/alice.gpg",
+                "web/hub.com/carol.gpg",
+                "com.github.android.beta.gpg",
+            )
 
-            val entry = store.buildIndex().single()
-
-            assertTrue(entry.isCard)
-            assertEquals("visa", entry.domain)
-            assertEquals("my-card", entry.username)
+            assertEquals(
+                listOf("web/beta.android.github.com/dan.gpg", "web/android.github.com/bob.gpg", "web/github.com/alice.gpg"),
+                store.resolveByPackage("com.github.android.beta").map { it.path },
+            )
         }
 
     @Test
-    fun `buildIndex uses the first card marker`() =
-        runBlocking {
-            createGpgFile("cards/personal/credit-cards/my-card.gpg")
+    fun `search ranks every entry by exact match, then prefix, then contains, then edit distance`() =
+        runTest {
+            index(
+                "github.gpg",
+                "GitHub/personal/alice.gpg",
+                "web/mygithub.com/bob.gpg",
+                "gibhut.gpg",
+                "gitlab.com/carol.gpg",
+                "zzzzzzzz/qqqqqqqq.gpg",
+            )
 
-            val entry = store.buildIndex().single()
-
-            assertTrue(entry.isCard)
-            assertEquals("credit-cards", entry.domain)
-        }
-
-    @Test
-    fun `buildIndex reserves card marker names at every depth`() =
-        runBlocking {
-            createGpgFile("clients/cards/alice.gpg")
-
-            val entry = store.buildIndex().single()
-
-            assertTrue(entry.isCard)
-            assertNull(entry.domain)
-        }
-
-    @Test
-    fun `buildIndex requires an exact card marker segment`() =
-        runBlocking {
-            createGpgFile("finance/giftcards/visa/my-card.gpg")
-
-            val entry = store.buildIndex().single()
-
-            assertTrue(!entry.isCard)
-        }
-
-    @Test
-    fun `buildIndex preserves null domain for card directly beneath root marker`() =
-        runBlocking {
-            createGpgFile("cards/my-card.gpg")
-
-            val entry = store.buildIndex().single()
-
-            assertTrue(entry.isCard)
-            assertNull(entry.domain)
-            assertEquals("my-card", entry.username)
-        }
-
-    @Test
-    fun `buildIndex handles one-level path with null domain`() =
-        runBlocking {
-            createGpgFile("github.com.gpg")
-            val entries = store.buildIndex()
-
-            val entry = entries.single { it.username == "github.com" }
-            assertNull(entry.domain)
-        }
-
-    @Test
-    fun `buildIndex ignores non-gpg files`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            File(repoDir, "README.md").writeText("readme")
-            val entries = store.buildIndex()
-
-            assertTrue(entries.none { it.path.endsWith(".md") })
-            assertEquals(1, entries.size)
-        }
-
-    @Test
-    fun `resolve exact domain match returns that entry first`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            createGpgFile("web/gitlab.com/alice.gpg")
-            store.buildIndex()
-
-            val results = store.resolve("github.com")
-
-            assertEquals("github.com", results.first().domain)
-        }
-
-    @Test
-    fun `resolve subdomain match - github dot com resolves gist dot github dot com`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            store.buildIndex()
-
-            val results = store.resolve("gist.github.com")
-
-            assertTrue(results.isNotEmpty())
-            assertEquals("github.com", results.first().domain)
-        }
-
-    @Test
-    fun `resolve returns empty list when no candidates`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            store.buildIndex()
-
-            val results = store.resolve("totally-unrelated-xyz-12345.io")
-
-            assertTrue(results.isEmpty())
-        }
-
-    @Test
-    fun `resolveByPackage maps com dot github dot android to github dot com`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            store.buildIndex()
-
-            val results = store.resolveByPackage("com.github.android")
-
-            assertTrue(results.isNotEmpty())
-            assertEquals("github.com", results.first().domain)
-        }
-
-    @Test
-    fun `search is case-insensitive`() =
-        runBlocking {
-            createGpgFile("web/GitHub.com/Alice.gpg")
-            store.buildIndex()
-
-            val results = store.search("github")
-
-            assertTrue(results.isNotEmpty())
-        }
-
-    @Test
-    fun `search ranks startsWith match above contains match`() =
-        runBlocking {
-            createGpgFile("web/github.com/alice.gpg")
-            createGpgFile("web/mygithub.com/alice.gpg")
-            store.buildIndex()
-
-            val results = store.search("github")
-
-            assertEquals("github.com", results.first().domain)
+            assertEquals(
+                listOf(
+                    "github.gpg",
+                    "GitHub/personal/alice.gpg",
+                    "web/mygithub.com/bob.gpg",
+                    "gibhut.gpg",
+                    "gitlab.com/carol.gpg",
+                    "zzzzzzzz/qqqqqqqq.gpg",
+                ),
+                store.search("GitHub").map { it.path },
+            )
         }
 }

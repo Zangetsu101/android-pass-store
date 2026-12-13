@@ -4,110 +4,115 @@ package com.zangetsu101.pass.passstore
 import com.zangetsu101.pass.decryption.EditableEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
 import com.zangetsu101.pass.decryption.ciphertextDigest
-import com.zangetsu101.pass.gitsync.EncryptedEdit
-import com.zangetsu101.pass.gitsync.FileCommitInfo
-import com.zangetsu101.pass.gitsync.GitSync
-import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
-import com.zangetsu101.pass.keymanagement.gpg.PublicKeySource
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
+import com.zangetsu101.pass.testing.TestPassStore
+import com.zangetsu101.pass.testing.testPassStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeout
-import org.bouncycastle.openpgp.PGPPublicKeyRing
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import org.pgpainless.PGPainless
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
-import java.time.Instant
+import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class EntryWriterTest {
-    @TempDir lateinit var root: File
+    @TempDir lateinit var tempDir: File
+
+    private lateinit var store: TestPassStore
+    private val pushFailures = mutableListOf<Unit>()
+
+    private fun writerTest(body: suspend TestScope.() -> Unit) =
+        runTest {
+            store = testPassStore(tempDir)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { store.writer.pushFailures.collect { pushFailures += it } }
+            body()
+        }
 
     @Test
-    fun `a push failure reports that the committed edit is still saved`() =
-        runTest {
-            val ring =
-                PGPainless
-                    .getInstance()
-                    .generateKey()
-                    .modernKeyRing("Alice Example <alice@example.com>")
-                    .pgpSecretKeyRing
-            val key =
-                PublicKeySource(
-                    PGPPublicKeyRing(ring.publicKeys.asSequence().toList()),
-                    ring.map { it.publicKey.keyID }.toSet(),
-                )
-            val keyStore = mockk<GpgKeyStore>()
-            every { keyStore.publicKeySource() } returns key
-            File(root, ".gpg-id").writeText("alice@example.com")
-            val git = mockk<GitSync>()
-            val store = mockk<PassStore>()
-            val entry = PassEntry("alice.gpg", null, "alice", File(root, "alice.gpg"))
-            val original = byteArrayOf(1)
-            val source = EntryEditSource(EditableEntry("old password"), original.ciphertextDigest())
-            val commit = FileCommitInfo("abc1234", Instant.EPOCH)
-            coEvery { git.commitEdit(entry.path, "Edit password for alice using editor.", any()) } coAnswers {
-                thirdArg<(File, ByteArray) -> EncryptedEdit>().invoke(root, original)
-                commit
+    fun `a failed push after a save reports a failure and keeps the saved entry`() =
+        writerTest {
+            val entry = store.write(ALICE, "old\nlogin: alice\n")
+            val source = EntryEditSource(EditableEntry("old\nlogin: alice\n"), entry.encryptedFile.readBytes().ciphertextDigest())
+            store.git.pushAnswer = { throw IOException("read-only remote") }
+
+            store.writer.save(entry, source, "new", "login: alice", PasswordSource.Given)
+            advanceUntilIdle()
+
+            assertEquals(1, pushFailures.size)
+            assertEquals("new\nlogin: alice\n", store.read(ALICE))
+        }
+
+    @Test
+    fun `a failed push after an insert or a delete is not reported`() =
+        writerTest {
+            val alice = store.write(ALICE, "old\n")
+            var pushes = 0
+            store.git.pushAnswer = {
+                pushes++
+                throw IOException("read-only remote")
             }
-            coEvery { git.push() } throws IllegalStateException("read-only remote")
-            coEvery { store.buildIndex() } returns listOf(entry)
-            val writer = EntryWriter({ root }, git, store, keyStore, backgroundScope, Dispatchers.IO)
 
-            val saved = writer.save(entry, source, "newpassword", "", PasswordSource.Given)
-            withTimeout(1_000) { writer.pushFailures.first() }
+            store.writer.insert(EntryPath("web/gitlab.com/bob"), null, "new", "", PasswordSource.Given)
+            store.writer.delete(alice, alice.encryptedFile.readBytes().ciphertextDigest())
+            advanceUntilIdle()
 
-            assertEquals(commit, saved.commit)
+            assertEquals(2, pushes)
+            assertEquals(emptyList<Unit>(), pushFailures)
+            assertEquals("new\n", store.read("web/gitlab.com/bob.gpg"))
+            assertFalse(store.exists(ALICE))
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "   ", "two words", "tab\tinside"])
+    fun `an insert of an empty password or a password with a space is rejected`(secret: String) =
+        writerTest {
+            val failure = runCatching { store.writer.insert(EntryPath("web/gitlab.com/bob"), null, secret, "", PasswordSource.Given) }
+
+            assertEquals("enter a password", failure.exceptionOrNull()?.message)
+            assertFalse(store.exists("web/gitlab.com/bob.gpg"))
+        }
+
+    @Test
+    fun `a delete with the digest of an older version keeps the entry`() =
+        writerTest {
+            val alice = store.write(ALICE, "old\n")
+
+            val failure = runCatching { store.writer.delete(alice, "older".toByteArray().ciphertextDigest()) }
+
+            assertEquals("entry changed on disk · reopen it to delete", failure.exceptionOrNull()?.message)
+            assertEquals("old\n", store.read(ALICE))
+        }
+
+    @Test
+    fun `the insert path check finds a free path, an existing entry and a case clash in the store`() =
+        writerTest {
+            store.write(ALICE, "old\n")
+
+            val free = store.writer.checkInsertPath(EntryPath("web/github.com/bob"))
+            val existing = store.writer.checkInsertPath(EntryPath("web/github.com/alice"))
+            val caseClash = store.writer.checkInsertPath(EntryPath("web/GitHub.com/bob"))
+
+            assertEquals(InsertPathCheck.Available, free)
+            assertArrayEquals(
+                File(store.root, ALICE).readBytes().ciphertextDigest(),
+                assertInstanceOf(InsertPathCheck.Existing::class.java, existing).digest,
+            )
             assertEquals(
-                "newpassword",
-                saved.entry.credentials.secret
-                    .concatToString(),
+                "\"GitHub.com\" conflicts with \"github.com\" on windows",
+                assertInstanceOf(InsertPathCheck.Unavailable::class.java, caseClash).message,
             )
         }
 
-    @Test
-    fun `an insert of a generated password uses the pass generate commit message`() =
-        runTest {
-            val git = mockk<GitSync>()
-            val store = mockk<PassStore>()
-            coEvery { git.commitInsert(any(), any(), any()) } returns FileCommitInfo("abc1234", Instant.EPOCH)
-            coEvery { git.push() } returns Unit
-            coEvery { store.buildIndex() } returns emptyList()
-            val writer = EntryWriter({ root }, git, store, mockk(), backgroundScope, Dispatchers.IO)
-
-            writer.insert(EntryPath("dev/github"), null, "password", "", PasswordSource.Generated)
-
-            coVerify { git.commitInsert("dev/github.gpg", "Add generated password for dev/github.", any()) }
-        }
-
-    @Test
-    fun `a draft cannot overwrite an entry changed by a pull`() =
-        runTest {
-            val git = mockk<GitSync>()
-            val entry = PassEntry("alice.gpg", null, "alice", File("repo/alice.gpg"))
-            val source = EntryEditSource(EditableEntry("old password"), byteArrayOf(1).ciphertextDigest())
-            coEvery { git.commitEdit(entry.path, "Edit password for alice using editor.", any()) } coAnswers {
-                thirdArg<(File, ByteArray) -> EncryptedEdit>().invoke(File("repo"), byteArrayOf(2))
-                error("The writer should reject the edit before preparing ciphertext")
-            }
-            val appScope = CoroutineScope(coroutineContext + SupervisorJob())
-            try {
-                val writer = EntryWriter({ root }, git, mockk(), mockk(), appScope, Dispatchers.IO)
-
-                val error = runCatching { writer.save(entry, source, "newpassword", "", PasswordSource.Given) }.exceptionOrNull()
-
-                assertEquals("entry changed on disk · reopen it to edit", error?.message)
-                coVerify(exactly = 0) { git.push() }
-            } finally {
-                appScope.cancel()
-            }
-        }
+    private companion object {
+        const val ALICE = "web/github.com/alice.gpg"
+    }
 }
