@@ -25,6 +25,17 @@ the original line endings and final newline.
 
 **Given Password**: A password that the user typed or changed by hand. A commit for it uses the `pass insert` or `pass edit` message.
 
+**Entry Search**: The search in the entry browser. It never hides an entry. It ranks every entry by the best match of the query with the username, the domain or the path. The search ignores the difference between upper and lower case. An exact match comes first, then a match at the start, then a match inside the text, then the other entries by the fewest changes to the text.
+_Avoid_: filter
+
+## Settings
+
+**Session Timeout**: The time that a session stays active with no use. The default is 5 minutes.
+
+**Clipboard Timeout**: The time after which the app removes a copied secret from the clipboard. The default is 45 seconds.
+
+**Default View**: The layout of the entry browser when it opens: `tree` or `flat`. The default is `tree`.
+
 ## OTP Entries
 
 **Password + OTP Entry**: A pass entry with a password on line 1 and an `otpauth://` line below it.
