@@ -2,13 +2,14 @@
 package com.zangetsu101.pass.session
 
 import app.cash.turbine.test
-import com.zangetsu101.pass.keymanagement.GpgPrivateKey
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionManager
 import com.zangetsu101.pass.keymanagement.session.SessionState
+import com.zangetsu101.pass.testing.GPG_PASSPHRASE
 import com.zangetsu101.pass.testing.InMemoryCryptoStore
 import com.zangetsu101.pass.testing.TestSession
+import com.zangetsu101.pass.testing.armoredKey
 import com.zangetsu101.pass.testing.testSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,7 +30,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.pgpainless.PGPainless
 import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -40,7 +40,7 @@ class SessionStartViewModelTest {
     private val gpgKeyStore =
         GpgKeyStoreImpl(
             InMemoryCryptoStore(),
-        ).apply { storeImportedGpgKey(PGPainless.asciiArmor(key.pgpSecretKeyRing)) }
+        ).apply { storeImportedGpgKey(armoredKey()) }
 
     @BeforeEach
     fun setUp() {
@@ -66,7 +66,7 @@ class SessionStartViewModelTest {
         val session = testSession(tempDir)
         val manager = session.startManager()
         if (reason != null) {
-            manager.createSession(PASSPHRASE)
+            manager.createSession(GPG_PASSPHRASE)
             manager.endSession(reason)
         }
         runCurrent()
@@ -124,7 +124,7 @@ class SessionStartViewModelTest {
     @Test
     fun `submit with the right passphrase emits loading then success and starts the session`() =
         screenTest { screen ->
-            screen.viewModel.setPassphrase(PASSPHRASE)
+            screen.viewModel.setPassphrase(GPG_PASSPHRASE)
 
             screen.viewModel.state.test {
                 awaitItem()
@@ -144,7 +144,7 @@ class SessionStartViewModelTest {
                 cancelAndIgnoreRemainingEvents()
             }
             assertEquals(SessionState.Active, screen.manager.sessionState.value)
-            assertArrayEquals(PASSPHRASE.toByteArray(), screen.session.keyStore.stored())
+            assertArrayEquals(GPG_PASSPHRASE.toByteArray(), screen.session.keyStore.stored())
         }
 
     @Test
@@ -172,13 +172,4 @@ class SessionStartViewModelTest {
             assertEquals(SessionState.Inactive(EndReason.MANUAL), screen.manager.sessionState.value)
             assertFalse(screen.session.keyStore.exists())
         }
-
-    companion object {
-        private const val PASSPHRASE = "correct horse"
-
-        /** Key generation is slow, so all tests share one key. */
-        private val key: GpgPrivateKey by lazy {
-            PGPainless.getInstance().generateKey().modernKeyRing("Alice <alice@example.com>", PASSPHRASE)
-        }
-    }
 }
