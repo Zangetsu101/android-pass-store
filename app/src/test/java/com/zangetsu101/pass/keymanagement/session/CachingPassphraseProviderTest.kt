@@ -2,103 +2,134 @@
 package com.zangetsu101.pass.keymanagement.session
 
 import androidx.fragment.app.FragmentActivity
-import io.mockk.coEvery
-import io.mockk.every
+import com.zangetsu101.pass.testing.MINUTE
+import com.zangetsu101.pass.testing.foregroundScope
+import com.zangetsu101.pass.testing.testSession
 import io.mockk.mockk
-import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
+/** The provider over the real [SessionManager], which production binds as both its delegate and its session operations. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CachingPassphraseProviderTest {
-    private val testScheduler = TestCoroutineScheduler()
-    private val testScope = TestScope(testScheduler)
+    @TempDir lateinit var tempDir: File
 
-    private val delegate: PassphraseProvider = mockk()
-    private val sessionOperations: SessionOperations = mockk(relaxed = true)
-    private val sessionStateFlow = MutableStateFlow<SessionState>(SessionState.Active)
+    private val testDispatcher = StandardTestDispatcher()
     private val activity: FragmentActivity = mockk()
-    private lateinit var provider: CachingPassphraseProvider
 
     @BeforeEach
     fun setUp() {
-        every { sessionOperations.sessionState } returns sessionStateFlow
-        provider =
-            CachingPassphraseProvider(
-                delegate = delegate,
-                sessionOperations = sessionOperations,
-                scope = testScope.backgroundScope,
-            )
-        testScope.runCurrent()
+        Dispatchers.setMain(testDispatcher)
     }
 
     @AfterEach
     fun tearDown() {
-        testScope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    private fun providerTest(body: suspend TestScope.(SessionManager, CachingPassphraseProvider) -> Unit) =
+        runTest(testDispatcher) {
+            val session = testSession(tempDir)
+            session.preferences.setSessionTimeout(10)
+            val manager = session.startManager()
+            val provider = CachingPassphraseProvider(delegate = manager, sessionOperations = manager, scope = foregroundScope())
+            manager.createSession("p1")
+            runCurrent()
+            body(manager, provider)
+        }
+
+    /** Stores a new passphrase in the active session. The session state does not change, so the cache keeps the old one. */
+    private suspend fun TestScope.replacePassphrase(
+        manager: SessionManager,
+        passphrase: String,
+    ) {
+        manager.createSession(passphrase)
+        runCurrent()
     }
 
     @Test
-    fun `getPassphrase on cache miss returns the delegate passphrase and calls touchSession`() =
-        testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returns "p1"
-
-            val result = provider.getPassphrase(activity)
-
-            assertEquals("p1", result)
-            verify(exactly = 1) { sessionOperations.touchSession() }
+    fun `getPassphrase on cache miss returns the session passphrase`() =
+        providerTest { _, provider ->
+            assertEquals("p1", provider.getPassphrase(activity))
         }
 
     @Test
-    fun `getPassphrase on cache hit returns the cached passphrase and calls touchSession`() =
-        testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
+    fun `getPassphrase on cache hit returns the cached passphrase`() =
+        providerTest { manager, provider ->
             provider.getPassphrase(activity)
-
-            val result = provider.getPassphrase(activity)
-
-            assertEquals("p1", result)
-            verify(exactly = 2) { sessionOperations.touchSession() }
-        }
-
-    @Test
-    fun `getPassphrase just before 5 minutes returns the cached passphrase`() =
-        testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
-            provider.getPassphrase(activity)
-
-            advanceTimeBy(delayTimeMillis = 299_999L)
+            replacePassphrase(manager, "p2")
 
             assertEquals("p1", provider.getPassphrase(activity))
         }
 
     @Test
-    fun `getPassphrase after 5 minutes asks the delegate again`() =
-        testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
+    fun `getPassphrase on cache hit keeps the session active after the old deadline`() =
+        providerTest { manager, provider ->
             provider.getPassphrase(activity)
+            advanceTimeBy(4 * MINUTE)
 
-            advanceTimeBy(delayTimeMillis = 300_001L)
+            provider.getPassphrase(activity)
+            advanceTimeBy(6 * MINUTE + 1)
+            runCurrent()
+
+            assertEquals(SessionState.Active, manager.sessionState.value)
+        }
+
+    @Test
+    fun `getPassphrase on cache miss keeps the session active after the old deadline`() =
+        providerTest { manager, provider ->
+            advanceTimeBy(4 * MINUTE)
+
+            provider.getPassphrase(activity)
+            advanceTimeBy(6 * MINUTE + 1)
+            runCurrent()
+
+            assertEquals(SessionState.Active, manager.sessionState.value)
+        }
+
+    @Test
+    fun `getPassphrase just before 5 minutes returns the cached passphrase`() =
+        providerTest { manager, provider ->
+            provider.getPassphrase(activity)
+            replacePassphrase(manager, "p2")
+
+            advanceTimeBy(299_999L)
+
+            assertEquals("p1", provider.getPassphrase(activity))
+        }
+
+    @Test
+    fun `getPassphrase after 5 minutes asks the session again`() =
+        providerTest { manager, provider ->
+            provider.getPassphrase(activity)
+            replacePassphrase(manager, "p2")
+
+            advanceTimeBy(300_001L)
 
             assertEquals("p2", provider.getPassphrase(activity))
         }
 
     @Test
-    fun `Inactive session state clears the cache so the next call asks the delegate again`() =
-        testScope.runTest {
-            coEvery { delegate.getPassphrase(any()) } returnsMany listOf("p1", "p2")
+    fun `an ended session clears the cache so the next call asks the session again`() =
+        providerTest { manager, provider ->
             provider.getPassphrase(activity)
 
-            sessionStateFlow.value = SessionState.Inactive(EndReason.MANUAL)
+            manager.endSession(EndReason.MANUAL)
+            runCurrent()
+            manager.createSession("p2")
             runCurrent()
 
             assertEquals("p2", provider.getPassphrase(activity))
