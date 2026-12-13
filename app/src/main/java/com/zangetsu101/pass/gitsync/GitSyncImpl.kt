@@ -32,6 +32,7 @@ import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.diff.DiffEntry
 import org.eclipse.jgit.dircache.DirCacheEditor
 import org.eclipse.jgit.dircache.DirCacheEntry
+import org.eclipse.jgit.errors.NoRemoteRepositoryException
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.ObjectInserter
@@ -288,12 +289,17 @@ class GitSyncImpl
             failure: Exception,
             command: String,
         ): SyncError =
-            when (failure) {
-                is SyncError -> {
+            when {
+                failure is SyncError -> {
                     failure
                 }
 
-                is TransportException -> {
+                // JGit wraps this cause in InvalidRemoteException for a fetch and in TransportException for a push.
+                generateSequence<Throwable>(failure) { it.cause }.any { it is NoRemoteRepositoryException } -> {
+                    SyncError.RemoteNotFound()
+                }
+
+                failure is TransportException -> {
                     val message = failure.message.orEmpty()
                     when {
                         message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true) -> {

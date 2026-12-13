@@ -66,6 +66,10 @@ sealed class SyncError : Exception() {
         override val message: String = "could not reach the remote. check your connection and try again.",
     ) : SyncError()
 
+    data class RemoteNotFound(
+        override val message: String = "remote repository not found. check the url and that your key has access.",
+    ) : SyncError()
+
     data class AuthFailure(
         override val message: String = "ssh authentication failed. check that your key has access to the remote.",
     ) : SyncError()
