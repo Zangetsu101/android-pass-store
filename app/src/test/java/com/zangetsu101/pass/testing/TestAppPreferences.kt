@@ -17,14 +17,13 @@ import java.io.File
  * The DataStore runs on the test scheduler, so `advanceUntilIdle` runs its reads and writes. It stops when the test ends.
  * With [eager], the DataStore starts its work at once on the calling thread. Then a `runBlocking` read on the test thread does not deadlock.
  * `SessionManager` makes such a read when it starts.
+ * A new app process opens the file again. To do this in a test, give a [scope]. Cancel that scope before you open the file again.
  */
 internal fun TestScope.testAppPreferences(
     directory: File,
     eager: Boolean = false,
-): AppPreferences {
-    val scope = if (eager) foregroundScope(UnconfinedTestDispatcher(testScheduler)) else foregroundScope()
-    return AppPreferences(PreferenceDataStoreFactory.create(scope = scope) { File(directory, "app_prefs.preferences_pb") })
-}
+    scope: CoroutineScope = if (eager) foregroundScope(UnconfinedTestDispatcher(testScheduler)) else foregroundScope(),
+): AppPreferences = AppPreferences(PreferenceDataStoreFactory.create(scope = scope) { File(directory, "app_prefs.preferences_pb") })
 
 /**
  * A scope for work that `advanceUntilIdle` must run, unlike `backgroundScope`. It is cancelled with `backgroundScope`.
