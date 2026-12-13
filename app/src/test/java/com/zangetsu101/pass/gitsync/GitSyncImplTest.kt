@@ -460,6 +460,34 @@ class GitSyncImplTest {
         }
 
     @Test
+    fun `sync reports a missing remote repository when the fetch finds no repository`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            val localHead = head(repoDir)
+            assertTrue(remote.directory.deleteRecursively())
+
+            val failure = runCatching { gitSync.sync() }.exceptionOrNull()
+
+            assertEquals(SyncError.RemoteNotFound(), failure)
+            assertEquals(SyncError.RemoteNotFound(), gitSync.syncState.value.error)
+            assertEquals(localHead, head(repoDir))
+        }
+
+    @Test
+    fun `sync reports a missing remote repository when the push finds no repository`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            setPushUrl(File(context.filesDir, "missing").toURI().toString())
+
+            val failure = runCatching { gitSync.sync() }.exceptionOrNull()
+
+            assertEquals(SyncError.RemoteNotFound(), failure)
+            assertEquals(SyncError.RemoteNotFound(), gitSync.syncState.value.error)
+            assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+        }
+
+    @Test
     fun `sync reports an unreachable remote when the remote refuses the connection`() =
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
