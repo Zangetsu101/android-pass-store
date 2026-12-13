@@ -78,7 +78,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Download debug APK
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: e2e-debug-apk-${{ github.sha }}
           path: app/build/outputs/apk/debug
