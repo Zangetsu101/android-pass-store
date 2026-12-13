@@ -39,6 +39,8 @@ import os, pathlib, sys, time
 root = pathlib.Path(os.environ['FAKE_DEVICE'])
 with (root / 'calls').open('a') as log:
     log.write('maestro\n')
+with (root / 'maestro-args').open('a') as log:
+    log.write(' '.join(sys.argv[1:]) + '\n')
 if sys.argv[-1].endswith('find_fingerprint_sensor.yaml'):
     sys.exit(0)
 if sys.argv[-1].endswith('await_fingerprint_enrollment.yaml'):
@@ -73,49 +75,58 @@ class DeviceSetupTest(unittest.TestCase):
                        MAESTRO_BIN=str(root / 'maestro'), ANDROID_SERIAL='emulator-test')
             result = subprocess.run(['bash', str(script)],
                                     env=env, capture_output=True, text=True)
-            return result, (root / 'calls').read_text()
+            maestro_args = (root / 'maestro-args').read_text().splitlines() if (root / 'maestro-args').exists() else []
+            driver_marker = (root / 'workspace/build/e2e/.driver-installed').exists()
+            return result, (root / 'calls').read_text(), maestro_args, driver_marker
 
     def test_enrolled_device_keeps_credentials(self):
-        result, calls = self.run_setup('enrolled')
+        result, calls, maestro_args, driver_marker = self.run_setup('enrolled')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('locksettings', calls)
         self.assertNotIn('maestro', calls)
+        self.assertEqual(maestro_args, [])
+        self.assertFalse(driver_marker)
 
     def test_other_users_fingerprints_do_not_skip_setup(self):
-        result, calls = self.run_setup('fresh')
+        result, calls, maestro_args, driver_marker = self.run_setup('fresh')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('locksettings set-pin --user 0 1234', calls)
         self.assertIn('maestro', calls)
+        self.assertEqual(len(maestro_args), 3)
+        self.assertNotIn('--no-reinstall-driver', maestro_args[0])
+        self.assertIn('--no-reinstall-driver', maestro_args[1])
+        self.assertIn('--no-reinstall-driver', maestro_args[2])
+        self.assertTrue(driver_marker)
 
     def test_existing_unknown_credential_is_preserved(self):
-        result, calls = self.run_setup('locked')
+        result, calls, _, _ = self.run_setup('locked')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('set-pin', calls)
         self.assertNotIn('maestro', calls)
 
     def test_existing_test_pin_is_reused(self):
-        result, calls = self.run_setup('existing-pin')
+        result, calls, _, _ = self.run_setup('existing-pin')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('set-pin', calls)
         self.assertIn('maestro', calls)
 
     def test_enrollment_failure_propagates(self):
-        result, calls = self.run_setup('enrollment-fails')
+        result, calls, _, _ = self.run_setup('enrollment-fails')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('maestro', calls)
 
     def test_settings_must_actually_enroll_a_fingerprint(self):
-        result, calls = self.run_setup('no-enrollment')
+        result, calls, _, _ = self.run_setup('no-enrollment')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Settings completed without an enrolled fingerprint', result.stderr)
 
     def test_console_command_finishes_before_setup_returns(self):
-        result, calls = self.run_setup('delayed-console')
+        result, calls, _, _ = self.run_setup('delayed-console')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('console-finished', calls)
 
     def test_sensor_discovery_gets_one_touch_before_enrollment(self):
-        result, calls = self.run_setup('fresh')
+        result, calls, _, _ = self.run_setup('fresh')
         self.assertEqual(result.returncode, 0, result.stderr)
         stages = calls.split('maestro\n')
         self.assertEqual(len(stages), 4, 'Discovery, readiness, and completion must run separately')
@@ -124,7 +135,7 @@ class DeviceSetupTest(unittest.TestCase):
         self.assertIn('emu finger remove', stages[1])
 
     def test_unknown_diagnostics_fail_without_modifying_device(self):
-        result, calls = self.run_setup('unknown')
+        result, calls, _, _ = self.run_setup('unknown')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('locksettings', calls)
         self.assertNotIn('maestro', calls)

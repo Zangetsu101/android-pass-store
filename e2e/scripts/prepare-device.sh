@@ -36,11 +36,13 @@ fi
 adb shell am start -a android.settings.FINGERPRINT_ENROLL
 "$MAESTRO_BIN" test --device "$ANDROID_SERIAL" --test-output-dir build/e2e/find-sensor \
   --debug-output build/e2e/find-sensor-debug e2e/shared/find_fingerprint_sensor.yaml
+touch build/e2e/.driver-installed
 # Settings uses a separate enrollment session for sensor discovery. Send exactly
 # one touch there, then wait for the actual enrollment screen before repeating.
 timeout 10s adb emu finger touch 1
 timeout 10s adb emu finger remove
-"$MAESTRO_BIN" test --device "$ANDROID_SERIAL" --test-output-dir build/e2e/await-enrollment \
+"$MAESTRO_BIN" test --device "$ANDROID_SERIAL" --no-reinstall-driver \
+  --test-output-dir build/e2e/await-enrollment \
   --debug-output build/e2e/await-enrollment-debug e2e/shared/await_fingerprint_enrollment.yaml
 # Let an in-flight console command finish before removing its working files.
 # Killing just the loop shell would leave that command running after cleanup.
@@ -60,7 +62,8 @@ stop_fingerprint_input() {
   rm -r "$input_dir"
 }
 trap stop_fingerprint_input EXIT
-"$MAESTRO_BIN" test --device "$ANDROID_SERIAL" --test-output-dir build/e2e/enrollment \
+"$MAESTRO_BIN" test --device "$ANDROID_SERIAL" --no-reinstall-driver \
+  --test-output-dir build/e2e/enrollment \
   --debug-output build/e2e/enrollment-debug e2e/shared/enroll_fingerprint.yaml
 count=$(fingerprint_count)
 if (( count == 0 )); then
