@@ -82,8 +82,6 @@ class PassStoreImpl
 
         override fun resolveByPackage(packageName: String): List<PassEntry> {
             // Reverse package → domain: com.github.android → android.github.com
-            // Match any entry domain contained within reversed package (dot-bounded).
-            // bd.com.ucb.unet → unet.ucb.com.bd — contains ".ucb.com" and ".unet.ucb.com" ✓
             val reversed =
                 packageName
                     .split(".")
@@ -93,9 +91,12 @@ class PassStoreImpl
             return _index.value
                 .filter { entry ->
                     val d = entry.domain?.lowercase() ?: return@filter false
-                    reversed == d || reversed.contains(".$d") || reversed.startsWith("$d.")
+                    reversed.containsWholeLabels(d)
                 }.sortedByDescending { it.domain?.length ?: 0 }
         }
+
+        /** True when [domain] is in this name with a dot or the end of the name at each side. */
+        private fun String.containsWholeLabels(domain: String) = ".$this.".contains(".$domain.")
 
         private fun parseEntry(
             relativePath: String,

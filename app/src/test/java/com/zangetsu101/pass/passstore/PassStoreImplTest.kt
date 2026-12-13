@@ -109,13 +109,12 @@ class PassStoreImplTest {
         }
 
     @Test
-    fun `resolveByPackage matches reversed domains at a dot, with the longest domain first`() =
+    fun `resolveByPackage matches the reversed package name with the longest domain first`() =
         runTest {
             index(
                 "web/beta.android.github.com/dan.gpg",
                 "web/android.github.com/bob.gpg",
                 "web/github.com/alice.gpg",
-                "web/hub.com/carol.gpg",
                 "com.github.android.beta.gpg",
             )
 
@@ -123,6 +122,21 @@ class PassStoreImplTest {
                 listOf("web/beta.android.github.com/dan.gpg", "web/android.github.com/bob.gpg", "web/github.com/alice.gpg"),
                 store.resolveByPackage("com.github.android.beta").map { it.path },
             )
+        }
+
+    @Test
+    fun `resolveByPackage matches a domain only with a dot or the end of the name at both sides`() =
+        runTest {
+            index(
+                "web/github.com/alice.gpg",
+                "web/github.co/bob.gpg",
+                "web/hub.com/carol.gpg",
+                "web/android.git/erin.gpg",
+                "web/ucb.com/dan.gpg",
+            )
+
+            assertEquals(listOf("web/github.com/alice.gpg"), store.resolveByPackage("com.github.android").map { it.path })
+            assertEquals(listOf("web/ucb.com/dan.gpg"), store.resolveByPackage("bd.com.ucb.unet").map { it.path })
         }
 
     @Test
