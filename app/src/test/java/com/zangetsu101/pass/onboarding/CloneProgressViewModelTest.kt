@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -85,5 +86,17 @@ class CloneProgressViewModelTest {
             assertEquals(LogEntry.Progress("receiving objects", 5, 5), progress[3])
             assertTrue(File(context.filesDir, "repo/web/github.com/alice.gpg").isFile)
             assertEquals(remoteUrl, preferences.remoteUrl.first())
+        }
+
+    @Test
+    fun `a clone of a missing repository shows that the remote repository is not found`() =
+        runTest(testDispatcher) {
+            val missingUrl = File(context.filesDir, "missing").toURI().toString()
+
+            val vm = CloneProgressViewModel(missingUrl, context, testSshKeyStore(), remote.gitSync(), testAppPreferences(tempFolder.root))
+            val state = vm.state.first { !it.cloning }
+
+            assertFalse(state.cloneComplete)
+            assertEquals("remote repository not found. check the url and that your key has access.", state.cloneError)
         }
 }
