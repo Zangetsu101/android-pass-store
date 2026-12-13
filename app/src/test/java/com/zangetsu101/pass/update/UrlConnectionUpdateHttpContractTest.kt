@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HttpsURLConnection
@@ -22,7 +23,9 @@ import javax.net.ssl.TrustManagerFactory
 /**
  * Runs [UpdateHttpContract] against [UrlConnectionUpdateHttp] and a local HTTPS server from the JDK.
  * Local unit tests run on the JDK, so this checks the JDK `HttpsURLConnection`, not the one in Android.
- * The server uses the self-signed certificate for 127.0.0.1 in `update/localhost.p12`. The client trusts only that certificate.
+ * The server uses the self-signed certificate for 127.0.0.1 in `update/localhost.p12`.
+ * The client trusts only that certificate on 127.0.0.1. Other code in the same JVM, such as the Robolectric download
+ * of Android jars, keeps the default trust for every other host.
  */
 class UrlConnectionUpdateHttpContractTest : UpdateHttpContract() {
     private val routes = ConcurrentHashMap<String, (HttpExchange) -> Unit>()
@@ -49,7 +52,7 @@ class UrlConnectionUpdateHttpContractTest : UpdateHttpContract() {
                 start()
             }
         defaultSocketFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
-        HttpsURLConnection.setDefaultSSLSocketFactory(sslContext.socketFactory)
+        HttpsURLConnection.setDefaultSSLSocketFactory(LoopbackSocketFactory(sslContext.socketFactory, defaultSocketFactory))
     }
 
     @AfterEach
@@ -138,4 +141,53 @@ class UrlConnectionUpdateHttpContractTest : UpdateHttpContract() {
         val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(keyStore) }
         return SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
     }
+}
+
+/**
+ * Uses [loopback] for TLS to 127.0.0.1 and [fallback] for every other host.
+ * The JDK asks first for an unconnected socket, when it does not know the host yet. This factory gives a plain socket,
+ * so the JDK then adds TLS with `createSocket(socket, host, port, autoClose)`, which knows the host.
+ */
+private class LoopbackSocketFactory(
+    private val loopback: SSLSocketFactory,
+    private val fallback: SSLSocketFactory,
+) : SSLSocketFactory() {
+    private fun pick(host: String?) = if (host == "127.0.0.1") loopback else fallback
+
+    override fun getDefaultCipherSuites(): Array<String> = fallback.defaultCipherSuites
+
+    override fun getSupportedCipherSuites(): Array<String> = fallback.supportedCipherSuites
+
+    override fun createSocket(): Socket = Socket()
+
+    override fun createSocket(
+        socket: Socket,
+        host: String?,
+        port: Int,
+        autoClose: Boolean,
+    ): Socket = pick(host).createSocket(socket, host, port, autoClose)
+
+    override fun createSocket(
+        host: String,
+        port: Int,
+    ): Socket = pick(host).createSocket(host, port)
+
+    override fun createSocket(
+        host: String,
+        port: Int,
+        localHost: InetAddress,
+        localPort: Int,
+    ): Socket = pick(host).createSocket(host, port, localHost, localPort)
+
+    override fun createSocket(
+        host: InetAddress,
+        port: Int,
+    ): Socket = pick(host.hostAddress).createSocket(host, port)
+
+    override fun createSocket(
+        address: InetAddress,
+        port: Int,
+        localAddress: InetAddress,
+        localPort: Int,
+    ): Socket = pick(address.hostAddress).createSocket(address, port, localAddress, localPort)
 }
