@@ -36,6 +36,15 @@ _Avoid_: filter
 
 **Default View**: The layout of the entry browser when it opens: `tree` or `flat`. The default is `tree`.
 
+## App Updates
+
+**Update Channel**: The set of GitHub releases that the app offers as updates. `stable` offers tagged releases that are not prereleases. `nightly` offers nightly prereleases and stable releases, whichever has the higher version. The default is `stable`.
+
+**Automatic Update Check**: The check for a new release when the app opens. It runs at most once in 24 hours on each Update Channel. The 24 hours start at the last check that succeeded. It shows no error.
+_Avoid_: background check, throttle
+
+**Manual Update Check**: The check that the user starts in settings, or that a change of Update Channel starts. It ignores the 24 hours and shows why it failed.
+
 ## OTP Entries
 
 **Password + OTP Entry**: A pass entry with a password on line 1 and an `otpauth://` line below it.
