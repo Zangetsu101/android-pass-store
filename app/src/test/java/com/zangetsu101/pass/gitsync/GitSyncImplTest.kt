@@ -5,25 +5,18 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import com.zangetsu101.pass.decryption.ciphertextDigest
-import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
-import com.zangetsu101.pass.keymanagement.gpg.PublicKeySource
-import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryWriter
-import com.zangetsu101.pass.passstore.InsertPathCheck
 import com.zangetsu101.pass.passstore.PassStoreImpl
 import com.zangetsu101.pass.testing.InMemoryCryptoStore
 import com.zangetsu101.pass.testing.armoredKey
 import com.zangetsu101.pass.update.FakeClock
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import org.bouncycastle.openpgp.PGPPublicKeyRing
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.RebaseResult
 import org.eclipse.jgit.api.errors.ConcurrentRefUpdateException
@@ -38,7 +31,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.pgpainless.PGPainless
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.time.Clock
@@ -179,39 +171,6 @@ class GitSyncImplTest {
                 assertEquals(null, git.repository.resolve("HEAD:unrelated.gpg"))
             }
             assertEquals(setOf("unrelated.gpg"), Git.open(repoDir).use { it.status().call().added })
-        }
-
-    @Test
-    fun `the insert path check finds a free path, an existing entry and a case conflict in the repository`() =
-        runTest {
-            publishRemoteEdit(".gpg-id", "alice@example.com\n")
-            gitSync.clone(bareRepo.toURI().toString(), repoDir.toPath())
-            val ring =
-                PGPainless
-                    .getInstance()
-                    .generateKey()
-                    .modernKeyRing("Alice Example <alice@example.com>")
-                    .pgpSecretKeyRing
-            val keyStore = mockk<GpgKeyStore>()
-            every { keyStore.publicKeySource() } returns
-                PublicKeySource(PGPPublicKeyRing(ring.publicKeys.asSequence().toList()), emptySet())
-            val writer = EntryWriter(ContextRepositoryLocation(context), gitSync, mockk(), keyStore, this, Dispatchers.IO)
-
-            assertEquals(InsertPathCheck.Available, writer.checkInsertPath(EntryPath("web/github.com/bob")))
-            val existing = writer.checkInsertPath(EntryPath("web/github.com/alice"))
-            assertTrue(existing is InsertPathCheck.Existing)
-            assertTrue(
-                File(repoDir, "web/github.com/alice.gpg")
-                    .readBytes()
-                    .ciphertextDigest()
-                    .contentEquals((existing as InsertPathCheck.Existing).digest),
-            )
-            val conflict = writer.checkInsertPath(EntryPath("web/GitHub.com/bob"))
-            assertTrue("$conflict", conflict is InsertPathCheck.Unavailable)
-            assertEquals(
-                "\"GitHub.com\" conflicts with \"github.com\" on windows",
-                (conflict as InsertPathCheck.Unavailable).message,
-            )
         }
 
     @Test

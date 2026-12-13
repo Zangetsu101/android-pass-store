@@ -22,7 +22,7 @@ import java.time.Instant
  * Git tracks a file only after [seed] or a commit. A commit changes the file on disk and goes into [commits].
  * `GitSyncContract` checks the commits against `GitSyncImpl`.
  * The fake does not have the checks of `GitSyncImpl` for a busy repository and for paths that differ only in case.
- * [sync] has a scripted answer, and [push] does nothing.
+ * [sync] and [push] have scripted answers. By default, a sync finds no change and a push succeeds.
  */
 internal class FakeGitSync(
     private val root: File,
@@ -43,6 +43,7 @@ internal class FakeGitSync(
     val messages: List<String> get() = recorded.map { it.message }
 
     var syncAnswer: suspend () -> SyncResult = { SyncResult(emptyList(), emptyList(), Instant.EPOCH) }
+    var pushAnswer: suspend () -> Unit = {}
 
     override val syncState: StateFlow<SyncState> = MutableStateFlow(SyncState())
 
@@ -97,7 +98,7 @@ internal class FakeGitSync(
         return record(path, message)
     }
 
-    override suspend fun push() = Unit
+    override suspend fun push() = pushAnswer()
 
     override suspend fun syncStatus() = SyncStatus()
 
