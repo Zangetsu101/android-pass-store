@@ -2,6 +2,30 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+select_snake_draft_shard_flows() {
+  local shard_index=$1 shard_total=$2
+  local all_flows=() file f i block owner
+  while IFS= read -r file; do
+    all_flows+=("$file")
+  done < <(
+    for f in e2e/scenarios/*.yaml; do
+      [[ -f "$f" ]] || continue
+      printf '%010d\t%s\n' "$(wc -c < "$f" | tr -d ' ')" "$f"
+    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 | cut -f2-
+  )
+  for ((i = 0; i < ${#all_flows[@]}; i++)); do
+    block=$((i / shard_total))
+    if (( block % 2 == 0 )); then
+      owner=$(((i % shard_total) + 1))
+    else
+      owner=$((shard_total - (i % shard_total)))
+    fi
+    if (( owner == shard_index )); then
+      flows+=("${all_flows[$i]}")
+    fi
+  done
+}
+
 flows=()
 if [[ "${1:-all}" == "--shard" ]]; then
   shard_spec=${2:-}
@@ -15,27 +39,7 @@ if [[ "${1:-all}" == "--shard" ]]; then
     echo "Shard index $shard_index exceeds total $shard_total" >&2
     exit 1
   fi
-  all_flows=()
-  while IFS= read -r file; do
-    all_flows+=("$file")
-  done < <(
-    for f in e2e/scenarios/*.yaml; do
-      [[ -f "$f" ]] || continue
-      printf '%010d\t%s\n' "$(wc -c < "$f" | tr -d ' ')" "$f"
-    done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2 | cut -f2-
-  )
-  # Snake-draft by descending file size balances heavier and lighter scenarios across shards.
-  for ((i = 0; i < ${#all_flows[@]}; i++)); do
-    block=$((i / shard_total))
-    if (( block % 2 == 0 )); then
-      owner=$(((i % shard_total) + 1))
-    else
-      owner=$((shard_total - (i % shard_total)))
-    fi
-    if (( owner == shard_index )); then
-      flows+=("${all_flows[$i]}")
-    fi
-  done
+  select_snake_draft_shard_flows "$shard_index" "$shard_total"
   if (( ${#flows[@]} == 0 )); then
     echo "Shard $shard_index/$shard_total has no scenarios assigned."
     exit 0
