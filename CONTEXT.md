@@ -94,6 +94,8 @@ finance/cards/my-card.gpg             → domain=null         username=my-card
 
 The `domain` field is expected to be a DNS domain name for login entries. Non-DNS parent directories (e.g. `personal/`, `work/`) must not be the immediate parent of a login entry or they will be treated as the domain.
 
+Package name matching uses only a `domain` that has a dot. For example, `github.com/alice.gpg` matches the app `com.github.android`, but `github/alice.gpg` matches no app. The add otp screen depends on this rule. Its default path for a new **OTP-only Entry** is `otp/<issuer>/<account>`. It changes the dots in the issuer to `-`, so autofill does not offer the entry. An OTP-only Entry that the user saves under a DNS folder, such as `github.com/`, still matches.
+
 ## Git Sync
 
 The app syncs the pass store via JGit over SSH. Key constraints:
