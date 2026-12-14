@@ -306,18 +306,17 @@ internal class AddOtpViewModel
             updateForm { it.copy(saving = true, error = null) }
             viewModelScope.launch {
                 try {
-                    val saved =
+                    _state.value =
                         when (val target = form.target) {
                             is OtpTarget.Existing -> {
                                 val unlock = form.unlock as TargetUnlock.Decrypted
-                                target.entry to writer.addOtp(target.entry, unlock.source, link)
+                                AddOtpUiState.Saved(target.entry, writer.addOtp(target.entry, unlock.source, link))
                             }
 
                             else -> {
                                 insert(EntryPath(form.path))
                             }
                         }
-                    _state.value = AddOtpUiState.Saved(saved.first, saved.second)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -331,18 +330,15 @@ internal class AddOtpViewModel
             }
         }
 
-        private suspend fun insert(path: EntryPath): Pair<PassEntry, SavedEntry> {
+        private suspend fun insert(path: EntryPath): AddOtpUiState.Saved {
             when (val check = pathChecker.checkInsertPath(path)) {
                 InsertPathCheck.Available -> Unit
                 is InsertPathCheck.Existing -> throw EntrySaveError(PATH_CHANGED_MESSAGE)
                 is InsertPathCheck.Unavailable -> throw EntrySaveError(check.message)
             }
             val saved = writer.insertOtp(path, link)
-            val entry =
-                passStore.index.value.firstOrNull { it.path == path.filePath }
-                    ?: passStore.readEntry(path.filePath)
-                    ?: throw EntrySaveError("otp saved · couldn't open the entry")
-            return entry to saved
+            val entry = passStore.readEntry(path.filePath) ?: throw EntrySaveError("otp saved · couldn't open the entry")
+            return AddOtpUiState.Saved(entry, saved)
         }
 
         fun copyCode() {

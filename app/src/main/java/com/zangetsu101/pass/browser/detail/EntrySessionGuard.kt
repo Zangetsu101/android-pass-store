@@ -20,8 +20,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the decrypted entry in memory for 60 seconds after each decryption.
- * Reveal, copy and OTP actions never extend the deadline. The deadline uses the time since boot,
- * so the entry locks when the user returns after the device sleeps.
+ * Reveal, copy and OTP actions never extend the deadline.
  */
 internal class EntrySessionGuard(
     private val scope: CoroutineScope,

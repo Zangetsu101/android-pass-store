@@ -5,30 +5,16 @@ import android.content.ActivityNotFoundException
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.zangetsu101.pass.browser.platform.EntryUnlocker
-import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
+import com.zangetsu101.pass.browser.platform.EntryScreenHost
 import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.navigation.PassAndroidNavHost
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.preferences.AppPreferences
-import com.zangetsu101.pass.ui.theme.PassTheme
 import com.zangetsu101.pass.update.InstallResult
 import com.zangetsu101.pass.update.UpdateManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -64,25 +50,10 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         val systemBars = WindowCompat.getInsetsController(window, window.decorView)
         val defaultDarkStatusBarIcons = systemBars.isAppearanceLightStatusBars
-        val unlocker = EntryUnlocker { entry -> decryption.decryptForEntryDetail(entry, this@MainActivity) }
         setContent {
-            CompositionLocalProvider(LocalEntryUnlocker provides unlocker) {
-                PassTheme {
-                    val snackbar = remember { SnackbarHostState() }
-                    LaunchedEffect(entryWriter) {
-                        entryWriter.pushFailures.collect {
-                            snackbar.showSnackbar("saved locally · push failed")
-                        }
-                    }
-                    Box(Modifier.fillMaxSize()) {
-                        PassAndroidNavHost(appPreferences) { useLightStatusBarIcons ->
-                            systemBars.isAppearanceLightStatusBars = !useLightStatusBarIcons && defaultDarkStatusBarIcons
-                        }
-                        SnackbarHost(
-                            hostState = snackbar,
-                            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
-                        )
-                    }
+            EntryScreenHost(this, decryption, entryWriter) {
+                PassAndroidNavHost(appPreferences) { useLightStatusBarIcons ->
+                    systemBars.isAppearanceLightStatusBars = !useLightStatusBarIcons && defaultDarkStatusBarIcons
                 }
             }
         }

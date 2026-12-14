@@ -61,8 +61,7 @@
             tools:ignore="Instantiatable" />
 
         <!-- An empty taskAffinity keeps this activity out of the task of MainActivity,
-             so back returns to the app that sent the link. Any app can send a link,
-             so the screen never saves without a tap. -->
+             so back returns to the app that sent the link. -->
         <activity
             android:name=".addotp.AddOtpActivity"
             android:autoRemoveFromRecents="true"

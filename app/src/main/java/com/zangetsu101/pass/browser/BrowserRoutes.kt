@@ -24,6 +24,7 @@ import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
+import com.zangetsu101.pass.passstore.SavedEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +32,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.IOException
 import javax.inject.Inject
-import com.zangetsu101.pass.passstore.SavedEntry as WrittenEntry
 
 @Composable
 fun EntryBrowserRoute(
@@ -101,7 +101,7 @@ fun EntryDetailRoute(
 @Composable
 internal fun SavedEntryDetailRoute(
     entry: PassEntry,
-    saved: WrittenEntry,
+    saved: SavedEntry,
     showSaved: Boolean,
     viewModelKey: String,
     onBack: () -> Unit,
@@ -165,11 +165,11 @@ fun AutofillCreateRoute(
     val saved by savedEntryVm.savedEntry.collectAsState()
     LaunchedEffect(saved) {
         when (val result = saved) {
-            is SavedEntry.Found -> {
+            is AutofillSavedEntry.Found -> {
                 onCreated(result.entry)
             }
 
-            SavedEntry.Missing -> {
+            AutofillSavedEntry.Missing -> {
                 Toast.makeText(context, "entry saved, but couldn't fill the form", Toast.LENGTH_SHORT).show()
                 onCancel()
             }
@@ -194,12 +194,12 @@ private fun newEntryViewModel(
     creationCallback = { factory -> factory.create(initialPath, policy) },
 )
 
-internal sealed interface SavedEntry {
+internal sealed interface AutofillSavedEntry {
     data class Found(
         val entry: PassEntry,
-    ) : SavedEntry
+    ) : AutofillSavedEntry
 
-    data object Missing : SavedEntry
+    data object Missing : AutofillSavedEntry
 }
 
 @HiltViewModel
@@ -220,8 +220,8 @@ internal class AutofillSavedEntryViewModel
     constructor(
         private val passStore: PassStore,
     ) : ViewModel() {
-        private val mutableSavedEntry = MutableStateFlow<SavedEntry?>(null)
-        val savedEntry: StateFlow<SavedEntry?> = mutableSavedEntry.asStateFlow()
+        private val mutableSavedEntry = MutableStateFlow<AutofillSavedEntry?>(null)
+        val savedEntry: StateFlow<AutofillSavedEntry?> = mutableSavedEntry.asStateFlow()
 
         fun readSavedEntry(path: String) {
             if (mutableSavedEntry.value != null) return
@@ -232,7 +232,7 @@ internal class AutofillSavedEntryViewModel
                     } catch (_: IOException) {
                         null
                     }
-                mutableSavedEntry.value = if (entry == null) SavedEntry.Missing else SavedEntry.Found(entry)
+                mutableSavedEntry.value = if (entry == null) AutofillSavedEntry.Missing else AutofillSavedEntry.Found(entry)
             }
         }
     }

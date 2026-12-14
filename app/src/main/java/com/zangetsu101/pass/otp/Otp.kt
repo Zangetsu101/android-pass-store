@@ -65,7 +65,6 @@ data class OtpLabel(
 
 private val otpPattern = Regex("""^otpauth://(totp|hotp)(/(([^:?]+)?(:([^:?]*))?)(:([0-9]+))?)?\?(.+)$""")
 
-/** Never put the text of an exception in the result, because it can contain the secret URI. */
 fun parseOtp(line: String): Otp {
     val match = otpPattern.matchEntire(line.trimStart(' ', '\t')) ?: return Otp.Invalid(OtpProblem.Malformed)
     val parameters =
@@ -107,7 +106,7 @@ private fun label(
     match: MatchResult,
     issuerParameter: String?,
 ): OtpLabel {
-    // A label is a URI path, so `+` stays a plus sign. A broken escape keeps the raw text.
+    // A label is a URI path, so `+` stays a plus sign.
     fun decoded(index: Int): String? {
         val raw = match.groupValues[index]
         val text = runCatching { URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)

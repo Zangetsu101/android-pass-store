@@ -59,14 +59,14 @@ internal class EditableEntry(
         return join(result)
     }
 
-    /** Writes [uri] into the entry as `pass otp append` does. */
-    fun withOtp(uri: String): String {
+    /** Writes [link] into the entry as `pass otp append` does. */
+    fun withOtp(link: String): String {
         val index = lines.indexOfFirst { isOtpLine(it.text) }
         val result =
             if (index >= 0) {
-                lines.toMutableList().also { it[index] = Line(uri, it[index].ending) }
+                lines.toMutableList().also { it[index] = Line(link, it[index].ending) }
             } else {
-                lines + Line(uri, "")
+                lines + Line(link, "")
             }
         return join(result)
     }

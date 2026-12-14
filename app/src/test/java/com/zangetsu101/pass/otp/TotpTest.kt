@@ -145,6 +145,23 @@ class TotpTest {
     }
 
     @Test
+    fun `decode the label as a URI path`() {
+        val cases =
+            mapOf(
+                "otpauth://totp/A+B:alice?secret=MY" to OtpLabel("A+B", "alice"),
+                "otpauth://totp/Acme:100%25?secret=MY" to OtpLabel("Acme", "100%"),
+                "otpauth://totp/Acme:50%?secret=MY" to OtpLabel("Acme", "50%"),
+                "otpauth://totp/Acme:alice?secret=MY&issuer=%20" to OtpLabel("Acme", "alice"),
+            )
+        for ((line, label) in cases) assertEquals(label, parseOtp(line).label, line)
+    }
+
+    @Test
+    fun `a broken query keeps the label but not the issuer parameter`() {
+        assertEquals(OtpLabel("Acme", "alice"), parseOtp("otpauth://totp/Acme:alice?secret=MY&issuer=New&bad").label)
+    }
+
+    @Test
     fun `read the label of a link that pass cannot use`() {
         assertEquals(OtpLabel("Example", "alice"), (parseOtp("otpauth://hotp/Example:alice?secret=MY&counter=0") as Otp.Invalid).label)
         assertEquals(OtpLabel("Acme", "bob"), (parseOtp("otpauth://totp/x:bob?secret=1&issuer=Acme") as Otp.Invalid).label)

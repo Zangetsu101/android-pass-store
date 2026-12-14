@@ -117,6 +117,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `note_fields` | Add `username:` and `pin:` lines with the chips, then open the entry, check its `details` rows and the blurred `pin`, and copy the username |
 | `new_card` | Add a card outside `cards/`, fix the path with `add cards/`, add `cvv:` and `expiry:` lines, then open the entry and check the card view |
 | `delete_entry` | Cancel a delete, then confirm it. Check that Home removes the entry and shows the unpushed commit. |
+| `add_otp` | Open an `hotp` link and check its error, then open a `totp` link, save it as a new OTP-only Entry, and check the otp card of the saved entry |
 
 Every scenario starts with fresh onboarding; suite order does not matter. Add future
 scenarios to `scenarios/` and call `shared/setup_store.yaml` with `KEY_FILE` and
@@ -124,7 +125,7 @@ scenarios to `scenarios/` and call `shared/setup_store.yaml` with `KEY_FILE` and
 
 Both SSH paths work in debug builds: the device SSH key uses a fixed seed, and the
 GPG auth key comes from the public fixture. The `edit_login`, `new_login`,
-`generate_login`, `note_fields`, `new_card` and `delete_entry` scenarios must use
+`generate_login`, `note_fields`, `new_card`, `delete_entry` and `add_otp` scenarios must use
 `test-key-auth.asc` with `USE_GPG_AUTH` enabled. Its SSH auth subkey is a
 read-only deploy key for the test store, so
 the push fails and the commit stays local. Using `test-key.asc` selects

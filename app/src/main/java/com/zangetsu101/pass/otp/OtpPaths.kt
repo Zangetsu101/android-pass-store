@@ -22,9 +22,8 @@ internal fun otpTargetMatches(
         }.map { it.path.removeSuffix(".gpg") }
 }
 
-/** Replaces the dots in the issuer folder, so that autofill does not read the folder as the domain of a site. */
 internal fun defaultOtpPath(label: OtpLabel): String {
-    val folder = label.issuer?.let(::slug)?.replace('.', '-')
+    val folder = label.issuer?.let(::slug)?.let(::notASiteDomain)
     val parts = listOfNotNull(folder, label.account?.let(::segment)).filter { it.isNotEmpty() }
     return if (parts.isEmpty()) "" else (listOf("otp") + parts).joinToString("/")
 }
@@ -35,5 +34,7 @@ private fun slug(text: String) =
         .trim()
         .replace(Regex("[^a-z0-9.@_-]+"), "-")
         .trim('-')
+
+private fun notASiteDomain(slug: String) = slug.replace('.', '-')
 
 private fun segment(text: String) = text.trim().replace(Regex("""[/\\:*?"<>|\p{Cntrl}]"""), "-")

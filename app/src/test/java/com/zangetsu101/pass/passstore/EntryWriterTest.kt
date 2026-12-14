@@ -134,6 +134,20 @@ class EntryWriterTest {
         }
 
     @Test
+    fun `an otp line for an entry that changed on disk is not saved`() =
+        writerTest {
+            val entry = store.write(ALICE, "pw\n")
+            val source = EntryEditSource(EditableEntry("pw\n"), entry.encryptedFile.readBytes().ciphertextDigest())
+            store.write(ALICE, "new pw\n")
+
+            val failure = runCatching { store.writer.addOtp(entry, source, URI) }
+
+            assertEquals("entry changed on disk · decrypt it again", failure.exceptionOrNull()?.message)
+            assertEquals("new pw\n", store.read(ALICE))
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    @Test
     fun `an OTP-only Entry holds only the otp line and reports a failed push`() =
         writerTest {
             store.git.pushAnswer = { throw IOException("read-only remote") }

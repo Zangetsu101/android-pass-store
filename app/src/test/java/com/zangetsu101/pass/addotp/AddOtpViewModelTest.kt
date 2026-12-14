@@ -18,6 +18,7 @@ import com.zangetsu101.pass.testing.FakeSessionOperations
 import com.zangetsu101.pass.testing.TestPassStore
 import com.zangetsu101.pass.testing.testAppPreferences
 import com.zangetsu101.pass.testing.testPassStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -74,11 +75,14 @@ class AddOtpViewModelTest {
             body()
         }
 
-    private fun TestScope.viewModel(uri: String = LINK): AddOtpViewModel {
+    private fun TestScope.viewModel(
+        uri: String = LINK,
+        savedState: SavedStateHandle = SavedStateHandle(),
+    ): AddOtpViewModel {
         val vm =
             AddOtpViewModel(
                 uri,
-                SavedStateHandle(),
+                savedState,
                 clipboard,
                 clock,
                 store.passStore,
@@ -105,13 +109,17 @@ class AddOtpViewModelTest {
     @Test
     fun `a link that pass cannot read opens the error screen without the secret`() =
         addOtpTest {
-            val invalid = viewModel("otpauth://totp/Acme:alice?secret=1").state.value as AddOtpUiState.Rejected
+            val invalid = viewModel("otpauth://totp/Acme:alice?secret=1SECRET").state.value as AddOtpUiState.Rejected
             assertEquals("invalid otpauth uri", invalid.reason)
+            assertEquals("pass.android cannot read an otp from this link.", invalid.detail)
             assertEquals(OtpLabel("Acme", "alice"), invalid.label)
+            assertFalse("1SECRET" in invalid.toString())
 
-            val hotp = viewModel("otpauth://hotp/Example:alice?secret=MY&counter=0").state.value as AddOtpUiState.Rejected
+            val hotp = viewModel("otpauth://hotp/Example:alice?secret=MYSECRET&counter=0").state.value as AddOtpUiState.Rejected
             assertEquals("hotp is not supported", hotp.reason)
+            assertEquals("this link is for a counter-based code. pass.android reads only time-based (totp) codes.", hotp.detail)
             assertFalse(hotp.offerSetUp)
+            assertFalse("MYSECRET" in hotp.toString())
         }
 
     @Test
@@ -134,7 +142,44 @@ class AddOtpViewModelTest {
             assertEquals(GITHUB, (form.target as OtpTarget.Existing).entry.path)
             assertEquals(listOf("dev/github.com/alice-work"), form.otherMatches)
             assertEquals(TargetUnlock.Locked, form.unlock)
+            assertNull(form.lineSummary)
             assertFalse(form.canSave)
+        }
+
+    @Test
+    fun `the path from saved state wins over the best match`() =
+        addOtpTest {
+            val form = viewModel(savedState = SavedStateHandle(mapOf("path" to "otp/github/alice"))).form
+
+            assertEquals("otp/github/alice", form.path)
+            assertEquals(OtpTarget.New, form.target)
+            assertEquals(emptyList<String>(), form.otherMatches)
+        }
+
+    @Test
+    fun `an entry that appears in the index at the path becomes the target`() =
+        addOtpTest {
+            val vm = viewModel()
+            vm.updatePath("otp/github/alice")
+            assertEquals(OtpTarget.New, vm.form.target)
+
+            store.write("otp/github/alice.gpg", "pw\n")
+            store.passStore.buildIndex()
+            runCurrent()
+
+            assertEquals("otp/github/alice.gpg", (vm.form.target as OtpTarget.Existing).entry.path)
+        }
+
+    @Test
+    fun `an empty path shows a placeholder in the command`() =
+        addOtpTest {
+            val vm = viewModel()
+
+            vm.updatePath("")
+
+            assertEquals(OtpTarget.Empty, vm.form.target)
+            assertEquals("pass otp insert …", vm.form.commandText)
+            assertFalse(vm.form.canSave)
         }
 
     @Test
@@ -171,8 +216,14 @@ class AddOtpViewModelTest {
             assertEquals("pass otp append dev/github.com/alice", vm.form.commandText)
             assertNull(vm.form.replacedOtp)
             assertEquals("+ 1 otp line", vm.form.lineSummary)
+            assertEquals("pw\nusername: alice\n", store.read(GITHUB))
+            assertEquals(emptyList<String>(), store.git.messages)
 
             vm.save()
+            assertTrue(vm.form.saving)
+            assertFalse(vm.form.canSave)
+            vm.updatePath("otp/github/alice")
+            assertEquals("dev/github.com/alice", vm.form.path)
             runCurrent()
 
             val saved = vm.state.value as AddOtpUiState.Saved
@@ -210,9 +261,11 @@ class AddOtpViewModelTest {
 
             vm.updatePath("dev/github.com/alice-work")
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(emptyList<String>(), vm.form.otherMatches)
 
             vm.decrypt(unlocker)
             runCurrent()
+            assertTrue(vm.form.unlock is TargetUnlock.Decrypted)
             session.endSession(EndReason.TIMEOUT)
             runCurrent()
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
@@ -236,10 +289,50 @@ class AddOtpViewModelTest {
 
             vm.decrypt(unlocker)
             runCurrent()
+            assertTrue(vm.form.unlock is TargetUnlock.Decrypted)
             vm.onLifecycleChanged(resumed = false)
             elapsed = testScheduler.currentTime + 60_000
             vm.onLifecycleChanged(resumed = true)
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
+        }
+
+    @Test
+    fun `a change to the same path keeps the decrypted entry`() =
+        addOtpTest {
+            val vm = decrypted()
+
+            vm.updatePath("dev/github.com/alice")
+
+            assertTrue(vm.form.unlock is TargetUnlock.Decrypted)
+        }
+
+    @Test
+    fun `a decrypt that ends after the path changed is dropped`() =
+        addOtpTest {
+            val result = CompletableDeferred<DecryptedEntry>()
+            unlockAnswer = { result.await() }
+            val vm = decrypted()
+
+            vm.updatePath("dev/github.com/alice-work")
+            result.complete(
+                store.decrypt(
+                    store.passStore.index.value
+                        .first { it.path == GITHUB },
+                ),
+            )
+            runCurrent()
+
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+        }
+
+    @Test
+    fun `a decrypt that fails shows its message`() =
+        addOtpTest {
+            unlockAnswer = { throw IllegalStateException("no key for this entry") }
+            assertEquals(TargetUnlock.Failed("no key for this entry"), decrypted().form.unlock)
+
+            unlockAnswer = { DecryptedEntry(store.decrypt(it).credentials) }
+            assertEquals(TargetUnlock.Failed("couldn't read this entry"), decrypted().form.unlock)
         }
 
     @Test
@@ -262,12 +355,38 @@ class AddOtpViewModelTest {
 
             vm.copyCode()
             vm.copySecret()
+            vm.copyField(0)
 
             assertEquals(
-                listOf(SecretCopy("otp", "996554", 30_000), SecretCopy("password", "pw", 30_000)),
+                listOf(SecretCopy("otp", "996554", 30_000), SecretCopy("password", "pw", 30_000), SecretCopy("username", "alice", 30_000)),
                 clipboard.copies,
             )
             assertTrue(vm.form.codeCopied)
+            advanceTimeBy(1_501)
+            assertFalse(vm.form.codeCopied)
+        }
+
+    @Test
+    fun `an OTP-only Entry has no secret to copy`() =
+        addOtpTest {
+            store.write(GITHUB, "otpauth://totp/GitHub:old?secret=MY\n")
+            val vm = decrypted()
+
+            vm.copySecret()
+
+            assertEquals(emptyList<SecretCopy>(), clipboard.copies)
+        }
+
+    @Test
+    fun `a copy after the minute locks the form and copies nothing`() =
+        addOtpTest {
+            val vm = decrypted()
+            elapsed = testScheduler.currentTime + 60_000
+
+            vm.copySecret()
+
+            assertEquals(emptyList<SecretCopy>(), clipboard.copies)
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
         }
 
     @Test
@@ -295,6 +414,23 @@ class AddOtpViewModelTest {
             assertEquals("otp/github/alice.gpg", saved.entry.path)
             assertEquals("$LINK\n", store.read("otp/github/alice.gpg"))
             assertEquals(listOf("Add OTP secret for otp/github/alice to store."), store.git.messages)
+        }
+
+    @Test
+    fun `a save to an entry that changed or went away shows why`() =
+        addOtpTest {
+            val vm = decrypted()
+            store.write(GITHUB, "new pw\n")
+            vm.save()
+            runCurrent()
+            assertEquals("entry changed on disk · decrypt it again", vm.form.error)
+            assertFalse(vm.form.saving)
+
+            File(store.root, GITHUB).delete()
+            vm.save()
+            runCurrent()
+            assertEquals("entry no longer exists", vm.form.error)
+            assertEquals(emptyList<String>(), store.git.messages)
         }
 
     @Test

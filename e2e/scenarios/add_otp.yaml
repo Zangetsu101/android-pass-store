@@ -1,0 +1,51 @@
+appId: com.zangetsu101.pass
+---
+# The GPG auth key can clone the fixture store. It cannot push to it.
+- runFlow:
+    file: ../shared/setup_store.yaml
+    env:
+      KEY_FILE: test-key-auth.asc
+      USE_GPG_AUTH: "true"
+
+# A link that pass cannot read shows the name from the link and never the secret.
+- openLink: "otpauth://hotp/Example%20Corp:e2e-otp?secret=JBSWY3DPEHPK3PXP&counter=0"
+- extendedWaitUntil:
+    visible: "error: hotp is not supported"
+    timeout: 10000
+- assertVisible: "Example Corp"
+- assertNotVisible: "(?s).*JBSWY3DPEHPK3PXP.*"
+- takeScreenshot: "add-otp-rejected"
+
+# A new link replaces the screen. With no match, the form suggests a new OTP-only Entry.
+- openLink: "otpauth://totp/Example%20Corp:e2e-otp?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Corp"
+- extendedWaitUntil:
+    visible: "new otp"
+    timeout: 10000
+- assertNotVisible: "error: hotp is not supported"
+- assertVisible: "otp/example-corp/e2e-otp"
+- assertVisible: "new otp-only entry"
+- assertVisible: "1 line · otp only"
+- assertNotVisible: "(?s).*JBSWY3DPEHPK3PXP.*"
+- takeScreenshot: "add-otp-form"
+
+- tapOn: "save entry"
+# The saved entry opens. The session may need the passphrase first.
+- extendedWaitUntil:
+    visible: "start session|Example Corp · e2e-otp"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "start session"
+    commands:
+      - tapOn: "enter passphrase"
+      - inputText: "testpass"
+      - pressKey: Enter
+- extendedWaitUntil:
+    visible: "Example Corp · e2e-otp"
+    timeout: 60000
+- assertVisible: "totp · 6 digits · 30s"
+- takeScreenshot: "add-otp-saved"
+
+# Back closes the flow and leaves the app.
+- back
+- assertNotVisible: "Example Corp · e2e-otp"

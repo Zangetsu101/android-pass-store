@@ -10,6 +10,9 @@ import com.zangetsu101.pass.browser.platform.SecretCopy
 import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.decryption.DecryptionError
+import com.zangetsu101.pass.decryption.EditableEntry
+import com.zangetsu101.pass.decryption.EntryEditSource
+import com.zangetsu101.pass.decryption.ciphertextDigest
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.keymanagement.session.BiometricAuthException
 import com.zangetsu101.pass.keymanagement.session.EndReason
@@ -20,6 +23,7 @@ import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
+import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.preferences.AppPreferences
 import com.zangetsu101.pass.testing.FakeSessionOperations
 import com.zangetsu101.pass.testing.TestPassStore
@@ -961,9 +965,53 @@ class EntryDetailViewModelTest {
             assertEquals(setOf(2), viewModel.decrypted.revealedFields)
         }
 
+    /** Adds an otp to the login through the writer, as the add otp form does. */
+    private suspend fun TestScope.savedByAnotherScreen(): Pair<PassEntry, SavedEntry> {
+        val entry = store.write(LOGIN_PATH, LOGIN)
+        val source = EntryEditSource(EditableEntry(LOGIN), entry.encryptedFile.readBytes().ciphertextDigest())
+        val saved = store.writer.addOtp(entry, source, OTP_LINK)
+        runCurrent()
+        return entry to saved
+    }
+
+    @Test
+    fun `an entry that another screen saved shows at once and needs no decrypt`() =
+        detailTest {
+            val (entry, saved) = savedByAnotherScreen()
+            val viewModel = createViewModel(entry)
+
+            viewModel.showSavedEntry(saved)
+            viewModel.onScreenEntered(unlocker)
+            runCurrent()
+
+            assertEquals(0, unlockCalls)
+            assertEquals(
+                "Example · alice",
+                viewModel.decrypted.credentials.otp
+                    ?.label
+                    ?.name,
+            )
+            assertEquals(GitStatus.Tracked(saved.commit), viewModel.state.value.gitStatus)
+        }
+
+    @Test
+    fun `a saved entry does not replace an entry that the screen already decrypts`() =
+        detailTest {
+            val (entry, saved) = savedByAnotherScreen()
+            val viewModel = createViewModel(entry)
+            viewModel.onScreenEntered(unlocker)
+            runCurrent()
+
+            viewModel.showSavedEntry(saved)
+
+            assertEquals(1, unlockCalls)
+            assertTrue(viewModel.decrypted.canEdit)
+        }
+
     private companion object {
         const val LOGIN_PATH = "example.com/alice.gpg"
         const val LOGIN = "old password\nnotes"
         const val CARD_PATH = "cards/visa.gpg"
+        const val OTP_LINK = "otpauth://totp/Example:alice?secret=JBSWY3DPEHPK3PXP"
     }
 }

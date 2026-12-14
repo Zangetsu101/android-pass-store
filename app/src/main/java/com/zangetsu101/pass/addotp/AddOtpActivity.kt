@@ -6,38 +6,25 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.zangetsu101.pass.MainActivity
 import com.zangetsu101.pass.browser.SavedEntryDetailRoute
-import com.zangetsu101.pass.browser.platform.EntryUnlocker
+import com.zangetsu101.pass.browser.platform.EntryScreenHost
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.session.SessionStartScreen
 import com.zangetsu101.pass.session.SessionStartViewModel
 import com.zangetsu101.pass.ui.components.PassScaffold
-import com.zangetsu101.pass.ui.theme.PassTheme
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.UUID
 import javax.inject.Inject
@@ -54,24 +41,9 @@ class AddOtpActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         request = LinkRequest(0, intent?.dataString.orEmpty())
         enableEdgeToEdge()
-        val unlocker = EntryUnlocker { entry -> decryption.decryptForEntryDetail(entry, this) }
         setContent {
-            CompositionLocalProvider(LocalEntryUnlocker provides unlocker) {
-                PassTheme {
-                    val snackbar = remember { SnackbarHostState() }
-                    LaunchedEffect(entryWriter) {
-                        entryWriter.pushFailures.collect { snackbar.showSnackbar("saved locally · push failed") }
-                    }
-                    Box(Modifier.fillMaxSize()) {
-                        key(
-                            request.count,
-                        ) { AddOtpFlow("add-otp-${request.count}", request.link, onClose = ::finish, onSetUp = ::openApp) }
-                        SnackbarHost(
-                            hostState = snackbar,
-                            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
-                        )
-                    }
-                }
+            EntryScreenHost(this, decryption, entryWriter) {
+                key(request.count) { AddOtpFlow("add-otp-${request.count}", request.link, onClose = ::finish, onSetUp = ::openApp) }
             }
         }
     }
