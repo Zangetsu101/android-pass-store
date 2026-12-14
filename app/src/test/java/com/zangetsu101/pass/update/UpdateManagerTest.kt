@@ -2,27 +2,28 @@
 package com.zangetsu101.pass.update
 
 import android.content.Intent
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.zangetsu101.pass.preferences.AppPreferences
+import com.zangetsu101.pass.testing.foregroundScope
+import com.zangetsu101.pass.testing.testAppPreferences
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import java.io.File
 import java.io.IOException
 import kotlin.time.Duration.Companion.hours
@@ -32,38 +33,49 @@ class UpdateManagerTest {
     @TempDir
     lateinit var dir: File
 
-    private lateinit var dataScope: CoroutineScope
-    private lateinit var prefs: AppPreferences
-    private val releases = FakeReleaseSource()
-    private val http = FakeUpdateHttp()
+    private val http = FakeUpdateHttp(bufferSize = 100)
     private val installer = FakeApkInstaller()
     private val clock = FakeClock(1_800_000_000_000L)
     private val stableInstall = InstalledVersion(4, "0.3.0")
-    private val stable = release(26112800)
+    private val stable = release(26112800, apkSizeBytes = 400)
     private val nightly = release(26112814, prerelease = true)
-    private val apkBytes = "signed apk".toByteArray()
+    private val apkBytes = ByteArray(400) { it.toByte() }
+    private val updatesDir get() = File(dir, "updates")
 
-    @BeforeEach
-    fun setUp() {
-        dataScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        prefs = AppPreferences(PreferenceDataStoreFactory.create(scope = dataScope, produceFile = { File(dir, "prefs.preferences_pb") }))
+    private lateinit var prefs: AppPreferences
+
+    private fun TestScope.manager(
+        installed: InstalledVersion = stableInstall,
+        scope: CoroutineScope = foregroundScope(),
+    ) = UpdateManager(
+        releaseSource = GitHubReleaseSource(http),
+        downloader = ApkDownloader(http, updatesDir, UnconfinedTestDispatcher(testScheduler)),
+        installer = installer,
+        preferences = prefs,
+        installed = installed,
+        clock = clock,
+        scope = scope,
+    )
+
+    /** Runs [body] with fresh preferences in [dir]. */
+    private fun runUpdateTest(body: suspend TestScope.() -> Unit): TestResult =
+        runTest {
+            prefs = testAppPreferences(dir)
+            body()
+        }
+
+    /** Publishes [releases] and returns a manager whose manual check found [offered]. */
+    private suspend fun TestScope.offering(
+        offered: AppRelease,
+        vararg releases: AppRelease = arrayOf(offered),
+        installed: InstalledVersion = stableInstall,
+    ): UpdateManager {
+        http.publishOnGitHub(*releases, apk = apkBytes)
+        val manager = manager(installed)
+        manager.checkNow().join()
+        manager.awaitState { it.available == offered }
+        return manager
     }
-
-    @AfterEach
-    fun tearDown() {
-        dataScope.cancel()
-    }
-
-    private fun TestScope.manager(installed: InstalledVersion = stableInstall) =
-        UpdateManager(
-            releaseSource = releases,
-            downloader = ApkDownloader(http, File(dir, "updates"), UnconfinedTestDispatcher(testScheduler)),
-            installer = installer,
-            preferences = prefs,
-            installed = installed,
-            clock = clock,
-            scope = backgroundScope,
-        )
 
     private suspend fun UpdateManager.awaitState(predicate: (UpdateState) -> Boolean): UpdateState = state.first(predicate)
 
@@ -73,8 +85,8 @@ class UpdateManagerTest {
 
     @Test
     fun `a check that finds a release shows the banner and records the time`() =
-        runTest {
-            releases.releases = listOf(stable)
+        runUpdateTest {
+            http.publishOnGitHub(stable)
             val manager = manager()
 
             manager.checkNow().join()
@@ -84,13 +96,13 @@ class UpdateManagerTest {
             assertTrue(state.showBanner)
             assertFalse(state.showSettingsDot)
             assertEquals(CheckStatus.Idle, state.check)
-            assertEquals(clock.nowMs, prefs.lastUpdateCheckEpochMs.first())
+            assertEquals(1_800_000_000_000L, prefs.lastUpdateCheckEpochMs.first())
         }
 
     @Test
     fun `a check without a newer release reports up to date`() =
-        runTest {
-            releases.releases = listOf(release(3))
+        runUpdateTest {
+            http.publishOnGitHub(release(3))
             val manager = manager()
 
             manager.checkNow().join()
@@ -101,65 +113,151 @@ class UpdateManagerTest {
         }
 
     @Test
-    fun `the automatic check on stable waits 24 hours after a check that succeeded`() =
-        runTest {
-            val manager = manager()
-            manager.checkIfDue().join()
-            assertEquals(1, releases.requestedChannels.size)
+    fun `a check without an update removes the release that the last check found`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            http.publishOnGitHub(release(3))
 
-            advanceClock(hours = 23)
-            manager.checkIfDue().join()
-            assertEquals(1, releases.requestedChannels.size)
+            manager.checkNow().join()
 
-            advanceClock(hours = 1)
-            manager.checkIfDue().join()
-            assertEquals(2, releases.requestedChannels.size)
+            val state = manager.awaitState { it.check == CheckStatus.UpToDate }
+            assertNull(state.available)
+            assertNull(prefs.knownUpdateJson.first())
         }
 
     @Test
-    fun `the automatic check on nightly waits 24 hours`() =
-        runTest {
+    fun `the automatic check runs on the first app open`() =
+        runUpdateTest {
+            http.publishOnGitHub(stable)
+            val manager = manager()
+
+            manager.checkIfDue().join()
+
+            assertEquals(stable, manager.awaitState { it.available != null }.available)
+            assertEquals(1_800_000_000_000L, prefs.lastUpdateCheckEpochMs.first())
+        }
+
+    @Test
+    fun `the automatic check reads the saved channel and waits for its interval`() =
+        runUpdateTest {
+            http.publishOnGitHub(release(3))
             val manager = manager()
             manager.setChannel(UpdateChannel.NIGHTLY).join()
-            assertEquals(listOf(UpdateChannel.NIGHTLY), releases.requestedChannels)
-
-            advanceClock(hours = 23)
-            manager.checkIfDue().join()
-            assertEquals(1, releases.requestedChannels.size)
+            http.publishOnGitHub(nightly)
 
             advanceClock(hours = 1)
             manager.checkIfDue().join()
-            assertEquals(listOf(UpdateChannel.NIGHTLY, UpdateChannel.NIGHTLY), releases.requestedChannels)
+            assertNull(manager.awaitState { it.channel == UpdateChannel.NIGHTLY }.available)
+            assertEquals(1_800_000_000_000L, prefs.lastUpdateCheckEpochMs.first())
+
+            advanceClock(hours = 24)
+            manager.checkIfDue().join()
+            assertEquals(nightly, manager.awaitState { it.available != null }.available)
+            assertEquals(1_800_090_000_000L, prefs.lastUpdateCheckEpochMs.first())
         }
 
     @Test
-    fun `the manual check ignores the throttle`() =
-        runTest {
+    fun `the manual check ignores the interval`() =
+        runUpdateTest {
             val manager = manager()
             manager.checkNow().join()
+            http.publishOnGitHub(stable)
+
             manager.checkNow().join()
 
-            assertEquals(2, releases.requestedChannels.size)
+            assertEquals(stable, manager.awaitState { it.available != null }.available)
         }
 
     @Test
-    fun `the automatic check fails silently and tries again on the next app open`() =
-        runTest {
-            releases.failure = IOException("no network")
+    fun `the automatic check reuses a check that runs`() =
+        runUpdateTest {
+            http.publishOnGitHub(stable)
+            val gate = http.hold("$GITHUB_API/releases/latest")
+            val manager = manager()
+
+            val first = manager.checkIfDue()
+            advanceUntilIdle()
+            val second = manager.checkIfDue()
+
+            assertSame(first, second)
+            gate.complete(Unit)
+            second.join()
+            assertEquals(stable, manager.awaitState { it.available != null }.available)
+        }
+
+    @Test
+    fun `the manual check cancels a check that runs`() =
+        runUpdateTest {
+            http.publishOnGitHub(stable)
+            http.hold("$GITHUB_API/releases/latest")
+            val manager = manager()
+            val automatic = manager.checkIfDue()
+            advanceUntilIdle()
+
+            manager.checkNow()
+            advanceUntilIdle()
+
+            assertTrue(automatic.isCancelled)
+        }
+
+    @Test
+    fun `a channel change cancels a check that runs`() =
+        runUpdateTest {
+            http.publishOnGitHub(stable, nightly)
+            http.hold("$GITHUB_API/releases/latest")
+            val manager = manager()
+            val automatic = manager.checkIfDue()
+            advanceUntilIdle()
+
+            manager.setChannel(UpdateChannel.NIGHTLY)
+            advanceUntilIdle()
+
+            assertTrue(automatic.isCancelled)
+            assertEquals(nightly, manager.awaitState { it.available != null }.available)
+        }
+
+    @Test
+    fun `a channel change is saved even when a manual check cancels it`() =
+        runUpdateTest {
+            val manager = manager(scope = foregroundScope(UnconfinedTestDispatcher(testScheduler)))
+
+            val change = manager.setChannel(UpdateChannel.NIGHTLY)
+            manager.checkNow()
+            advanceUntilIdle()
+
+            assertTrue(change.isCancelled)
+            assertEquals("nightly", prefs.updateChannel.first())
+        }
+
+    @Test
+    fun `the automatic check fails silently and records no check time`() =
+        runUpdateTest {
+            http.goOffline()
             val manager = manager()
 
             manager.checkIfDue().join()
 
-            assertEquals(CheckStatus.Idle, manager.state.value.check)
+            assertEquals(CheckStatus.Idle, manager.awaitState { it.check != CheckStatus.Checking }.check)
             assertEquals(0L, prefs.lastUpdateCheckEpochMs.first())
-            manager.checkIfDue().join()
-            assertEquals(2, releases.requestedChannels.size)
         }
 
+    @ParameterizedTest(name = "GitHub status {0} on the release list shows \"{1}\"")
+    @CsvSource("403, rate limited", "429, rate limited", "404, offline", "500, offline")
+    fun `the manual check shows why GitHub refused it`(
+        status: Int,
+        message: String,
+    ) = runUpdateTest {
+        http.status("$GITHUB_API/releases?per_page=30", status)
+        val manager = manager()
+        manager.setChannel(UpdateChannel.NIGHTLY).join()
+
+        assertEquals(CheckStatus.Failed(message), manager.awaitState { it.check is CheckStatus.Failed }.check)
+    }
+
     @Test
-    fun `the manual check shows why it failed`() =
-        runTest {
-            releases.failure = IOException("no network")
+    fun `the manual check shows offline without a network`() =
+        runUpdateTest {
+            http.goOffline()
             val manager = manager()
 
             manager.checkNow().join()
@@ -168,12 +266,20 @@ class UpdateManagerTest {
         }
 
     @Test
-    fun `dismissing the banner leaves a dot until a newer release appears`() =
-        runTest {
-            releases.releases = listOf(stable)
+    fun `the manual check shows check failed for a response that it cannot read`() =
+        runUpdateTest {
+            http.text("$GITHUB_API/releases/latest", "<html>", GITHUB_JSON)
             val manager = manager()
+
             manager.checkNow().join()
-            manager.awaitState { it.available != null }
+
+            assertEquals(CheckStatus.Failed("check failed"), manager.awaitState { it.check is CheckStatus.Failed }.check)
+        }
+
+    @Test
+    fun `dismissing the banner leaves a dot until a newer release appears`() =
+        runUpdateTest {
+            val manager = offering(stable)
 
             manager.dismissBanner()
 
@@ -182,7 +288,7 @@ class UpdateManagerTest {
             assertTrue(dismissed.showSettingsDot)
 
             val newer = release(26113000)
-            releases.releases = listOf(stable, newer)
+            http.publishOnGitHub(stable, newer)
             manager.checkNow().join()
 
             val shown = manager.awaitState { it.available == newer }
@@ -191,9 +297,35 @@ class UpdateManagerTest {
         }
 
     @Test
+    fun `a dismissed banner stays hidden after a restart`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            manager.dismissBanner()
+            manager.awaitState { it.dismissedVersionCode == stable.versionCode }
+
+            val restarted = manager().awaitState { it.available != null }
+
+            assertFalse(restarted.showBanner)
+            assertTrue(restarted.showSettingsDot)
+        }
+
+    @Test
+    fun `the banner shows a download after a dismiss`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            manager.dismissBanner()
+            manager.awaitState { it.dismissedVersionCode == stable.versionCode }
+            http.hold(stable.apkUrl, afterBytes = 100)
+
+            manager.startUpdate()
+
+            assertTrue(manager.awaitState { it.download is DownloadStatus.Downloading }.showBanner)
+        }
+
+    @Test
     fun `switching to nightly checks at once and offers the prerelease`() =
-        runTest {
-            releases.releases = listOf(nightly)
+        runUpdateTest {
+            http.publishOnGitHub(nightly)
             val manager = manager()
             manager.checkNow().join()
             manager.awaitState { it.check == CheckStatus.UpToDate }
@@ -203,18 +335,17 @@ class UpdateManagerTest {
             val state = manager.awaitState { it.available != null }
             assertEquals(UpdateChannel.NIGHTLY, state.channel)
             assertEquals(nightly, state.available)
-            assertEquals(listOf(UpdateChannel.STABLE, UpdateChannel.NIGHTLY), releases.requestedChannels)
         }
 
     @Test
     fun `switching back to stable drops the nightly release that the last check found`() =
-        runTest {
-            releases.releases = listOf(nightly)
+        runUpdateTest {
+            http.publishOnGitHub(nightly)
             val manager = manager()
             manager.setChannel(UpdateChannel.NIGHTLY).join()
             manager.awaitState { it.available != null }
 
-            releases.failure = IOException("no network")
+            http.goOffline()
             manager.setChannel(UpdateChannel.STABLE).join()
 
             val state = manager.awaitState { it.channel == UpdateChannel.STABLE && it.check is CheckStatus.Failed }
@@ -223,8 +354,8 @@ class UpdateManagerTest {
 
     @Test
     fun `a nightly build on stable waits for a stable release with a higher versionCode`() =
-        runTest {
-            releases.releases = listOf(stable)
+        runUpdateTest {
+            http.publishOnGitHub(stable)
             val manager = manager(installed = InstalledVersion(nightly.versionCode, nightly.versionName))
 
             manager.checkNow().join()
@@ -234,7 +365,7 @@ class UpdateManagerTest {
             assertNull(waiting.available)
 
             val nextStable = release(26113000)
-            releases.releases = listOf(stable, nextStable)
+            http.publishOnGitHub(stable, nextStable)
             manager.checkNow().join()
 
             val offered = manager.awaitState { it.available != null }
@@ -243,51 +374,73 @@ class UpdateManagerTest {
         }
 
     @Test
-    fun `the last result survives a restart and disappears once that release is installed`() =
-        runTest {
-            releases.releases = listOf(stable)
-            manager().checkNow().join()
+    fun `a nightly build on nightly does not wait for stable`() =
+        runUpdateTest {
+            http.publishOnGitHub(stable)
+            val manager = manager(installed = InstalledVersion(nightly.versionCode, nightly.versionName))
 
-            val restarted = manager()
-            assertEquals(stable, restarted.awaitState { it.available != null }.available)
+            manager.setChannel(UpdateChannel.NIGHTLY).join()
+
+            val state = manager.awaitState { it.channel == UpdateChannel.NIGHTLY && it.check == CheckStatus.UpToDate }
+            assertFalse(state.waitingForStable)
+        }
+
+    @Test
+    fun `the last result survives a restart`() =
+        runUpdateTest {
+            offering(stable)
+
+            assertEquals(stable, manager().awaitState { it.available != null }.available)
+        }
+
+    @Test
+    fun `the last result disappears after a restart once that release is installed`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            manager.dismissBanner()
+            manager.awaitState { it.dismissedVersionCode == stable.versionCode }
 
             val updated = manager(installed = InstalledVersion(stable.versionCode, stable.versionName))
-            val state = updated.awaitState { it.dismissedVersionCode == 0L }
+
+            assertNull(updated.awaitState { it.dismissedVersionCode == stable.versionCode }.available)
+        }
+
+    @Test
+    fun `a stored release that the app cannot read offers nothing`() =
+        runUpdateTest {
+            prefs.setUpdateCheckResult(1_800_000_000_000L, "{\"versionCode\":")
+            prefs.setDismissedUpdateVersionCode(1)
+
+            val state = manager().awaitState { it.dismissedVersionCode == 1L }
+
             assertNull(state.available)
-            assertTrue(releases.requestedChannels.size == 1)
         }
 
     @Test
     fun `an update asks for the install permission before it downloads`() =
-        runTest {
-            releases.releases = listOf(stable)
-            http.serve(stable, apkBytes)
+        runUpdateTest {
             installer.canInstall = false
-            val manager = manager()
-            manager.checkNow().join()
-            manager.awaitState { it.available != null }
+            val manager = offering(stable)
 
             manager.startUpdate()
 
-            assertTrue(manager.awaitState { it.askInstallPermission }.askInstallPermission)
-            assertTrue(stable.apkUrl !in http.requests)
+            val asking = manager.awaitState { it.askInstallPermission }
+            assertEquals(DownloadStatus.Idle, asking.download)
+            assertFalse(updatesDir.exists())
 
             installer.canInstall = true
             manager.onInstallPermissionResult()
 
             val state = manager.awaitState { it.download == DownloadStatus.Installing }
             assertFalse(state.askInstallPermission)
-            assertEquals(1, installer.installed.size)
+            assertArrayEquals(apkBytes, installer.installed.single().readBytes())
         }
 
     @Test
     fun `a denied install permission closes the prompt and downloads nothing`() =
-        runTest {
-            releases.releases = listOf(stable)
+        runUpdateTest {
             installer.canInstall = false
-            val manager = manager()
-            manager.checkNow().join()
-            manager.awaitState { it.available != null }
+            val manager = offering(stable)
             manager.startUpdate()
             manager.awaitState { it.askInstallPermission }
 
@@ -295,75 +448,165 @@ class UpdateManagerTest {
 
             val state = manager.awaitState { !it.askInstallPermission }
             assertEquals(DownloadStatus.Idle, state.download)
-            assertTrue(http.requests.none { it == stable.apkUrl })
+            assertFalse(updatesDir.exists())
         }
 
     @Test
-    fun `a verified APK goes to the installer`() =
-        runTest {
-            releases.releases = listOf(stable)
-            http.serve(stable, apkBytes)
+    fun `closing the install permission prompt downloads nothing`() =
+        runUpdateTest {
+            installer.canInstall = false
+            val manager = offering(stable)
+            manager.startUpdate()
+            manager.awaitState { it.askInstallPermission }
+
+            manager.dismissInstallPermission()
+
+            val state = manager.awaitState { !it.askInstallPermission }
+            assertEquals(DownloadStatus.Idle, state.download)
+            assertFalse(updatesDir.exists())
+        }
+
+    @Test
+    fun `an update without a release does nothing`() =
+        runUpdateTest {
+            installer.canInstall = false
             val manager = manager()
             manager.checkNow().join()
-            manager.awaitState { it.available != null }
+            manager.awaitState { it.check == CheckStatus.UpToDate }
+
+            manager.startUpdate()
+            advanceUntilIdle()
+
+            assertFalse(manager.state.value.askInstallPermission)
+            assertEquals(DownloadStatus.Idle, manager.state.value.download)
+        }
+
+    @Test
+    fun `a download shows its progress in whole percent`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            val gate = http.hold(stable.apkUrl, afterBytes = 100)
 
             manager.startUpdate()
 
-            manager.awaitState { it.download == DownloadStatus.Installing }
             assertEquals(
-                apkBytes.toList(),
-                installer.installed
-                    .single()
-                    .readBytes()
-                    .toList(),
+                DownloadStatus.Downloading(25),
+                manager
+                    .awaitState {
+                        it.download is DownloadStatus.Downloading &&
+                            it.download != DownloadStatus.Downloading(0)
+                    }.download,
             )
+            gate.complete(Unit)
+            manager.awaitState { it.download == DownloadStatus.Installing }
         }
 
     @Test
-    fun `a checksum mismatch discards the APK and retry downloads again`() =
-        runTest {
-            releases.releases = listOf(stable)
-            http.serve(stable, apkBytes, publishedHashOf = "tampered".toByteArray())
-            val manager = manager()
-            manager.checkNow().join()
-            manager.awaitState { it.available != null }
+    fun `a second update during a download does not start another download`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            val gate = http.hold(stable.apkUrl, afterBytes = 100)
+            manager.startUpdate()
+            manager.awaitState { it.download == DownloadStatus.Downloading(25) }
 
             manager.startUpdate()
-
-            val failed = manager.awaitState { it.download is DownloadStatus.Failed }
-            assertEquals(DownloadStatus.Failed(UpdateManager.CHECKSUM_MISMATCH), failed.download)
-            assertTrue(failed.showBanner)
-            assertTrue(installer.installed.isEmpty())
-            assertTrue(File(dir, "updates").listFiles().orEmpty().isEmpty())
-
-            http.serve(stable, apkBytes)
-            manager.startUpdate()
+            advanceUntilIdle()
+            gate.complete(Unit)
 
             manager.awaitState { it.download == DownloadStatus.Installing }
             assertEquals(1, installer.installed.size)
         }
 
     @Test
-    fun `closing a download error hides it`() =
-        runTest {
-            releases.releases = listOf(stable)
-            val manager = manager()
-            manager.checkNow().join()
-            manager.awaitState { it.available != null }
+    fun `cancelling a download hides it and deletes the APK`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            http.hold(stable.apkUrl, afterBytes = 100)
+            manager.startUpdate()
+            manager.awaitState { it.download == DownloadStatus.Downloading(25) }
+
+            manager.cancelDownload()
+            advanceUntilIdle()
+
+            assertEquals(DownloadStatus.Idle, manager.state.value.download)
+            assertEquals(emptyList<String>(), updatesDir.list()!!.toList())
+        }
+
+    @Test
+    fun `a verified APK goes to the installer`() =
+        runUpdateTest {
+            val manager = offering(stable)
+
+            manager.startUpdate()
+
+            manager.awaitState { it.download == DownloadStatus.Installing }
+            assertArrayEquals(apkBytes, installer.installed.single().readBytes())
+        }
+
+    @Test
+    fun `a checksum mismatch discards the APK and retry downloads again`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            http.serve(stable, apkBytes, hashedBytes = "tampered".toByteArray())
+
+            manager.startUpdate()
+
+            val failed = manager.awaitState { it.download is DownloadStatus.Failed }
+            assertEquals(DownloadStatus.Failed("sha-256 mismatch · apk discarded"), failed.download)
+            assertTrue(failed.showBanner)
+            assertEquals(emptyList<File>(), installer.installed)
+            assertEquals(emptyList<String>(), updatesDir.list()!!.toList())
+
+            http.serve(stable, apkBytes)
+            manager.startUpdate()
+
+            manager.awaitState { it.download == DownloadStatus.Installing }
+            assertArrayEquals(apkBytes, installer.installed.single().readBytes())
+        }
+
+    @Test
+    fun `a failed download shows an error that closing hides`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            http.brokenFile(stable.apkUrl, apkBytes, sentBytes = 200)
             manager.startUpdate()
             assertEquals(
-                DownloadStatus.Failed(UpdateManager.DOWNLOAD_FAILED),
+                DownloadStatus.Failed("download failed · apk discarded"),
                 manager.awaitState { it.download is DownloadStatus.Failed }.download,
             )
 
             manager.clearDownloadError()
 
-            assertEquals(DownloadStatus.Idle, manager.awaitState { it.download == DownloadStatus.Idle }.download)
+            assertEquals(DownloadStatus.Idle, manager.awaitState { it.download !is DownloadStatus.Failed }.download)
+        }
+
+    @Test
+    fun `a channel change hides a download error`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            http.brokenFile(stable.apkUrl, apkBytes, sentBytes = 200)
+            manager.startUpdate()
+            manager.awaitState { it.download is DownloadStatus.Failed }
+
+            manager.setChannel(UpdateChannel.NIGHTLY)
+
+            assertEquals(DownloadStatus.Idle, manager.awaitState { it.download !is DownloadStatus.Failed }.download)
+        }
+
+    @Test
+    fun `an installer that fails shows install failed`() =
+        runUpdateTest {
+            installer.failure = IOException("session failed")
+            val manager = offering(stable)
+
+            manager.startUpdate()
+
+            assertEquals(DownloadStatus.Failed("install failed"), manager.awaitState { it.download is DownloadStatus.Failed }.download)
         }
 
     @Test
     fun `install results move the download state`() =
-        runTest {
+        runUpdateTest {
             val manager = manager()
             val confirmation = mockk<Intent>()
 
@@ -371,12 +614,21 @@ class UpdateManagerTest {
             assertSame(confirmation, manager.confirmations.first())
 
             manager.onInstallResult(InstallResult.Failed("INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
-            assertEquals(
-                DownloadStatus.Failed(UpdateManager.INSTALL_FAILED),
-                manager.awaitState { it.download is DownloadStatus.Failed }.download,
-            )
+            assertEquals(DownloadStatus.Failed("install failed"), manager.awaitState { it.download is DownloadStatus.Failed }.download)
 
             manager.onInstallResult(InstallResult.Cancelled)
             assertEquals(DownloadStatus.Idle, manager.awaitState { it.download == DownloadStatus.Idle }.download)
+        }
+
+    @Test
+    fun `an installed update ends the download state`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            manager.startUpdate()
+            manager.awaitState { it.download == DownloadStatus.Installing }
+
+            manager.onInstallResult(InstallResult.Installed)
+
+            assertEquals(DownloadStatus.Idle, manager.awaitState { it.download != DownloadStatus.Installing }.download)
         }
 }

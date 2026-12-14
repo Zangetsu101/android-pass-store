@@ -11,26 +11,32 @@ import com.zangetsu101.pass.di.AppBackgroundScope
 import com.zangetsu101.pass.gitsync.EncryptedEdit
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.gitsync.GitSync
+import com.zangetsu101.pass.gitsync.RepositoryLocation
 import com.zangetsu101.pass.gitsync.caseConflictMessage
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
 @Singleton
 class EntryWriter
     @Inject
     constructor(
+        private val repository: RepositoryLocation,
         private val gitSync: GitSync,
         private val passStore: PassStore,
         private val keyStore: GpgKeyStore,
         @AppBackgroundScope private val scope: CoroutineScope,
+        @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) {
         private val failures = Channel<Unit>(Channel.CONFLATED)
         val pushFailures = failures.receiveAsFlow()
@@ -47,7 +53,19 @@ class EntryWriter
                 commitEdit(entry, source, message, source.entry.render(secret, notes), "entry changed on disk · reopen it to edit")
             }.await()
 
-        internal fun checkInsertPath(
+        internal suspend fun checkInsertPath(path: EntryPath): InsertPathCheck =
+            withContext(ioDispatcher) {
+                try {
+                    val digest = existingDigest(repository.directory().canonicalFile, path)
+                    if (digest == null) InsertPathCheck.Available else InsertPathCheck.Existing(digest)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    InsertPathCheck.Unavailable(if (failure is EntrySaveError) failure.message else "couldn't check the entry path")
+                }
+            }
+
+        private fun existingDigest(
             root: File,
             path: EntryPath,
         ): ByteArray? {
@@ -192,6 +210,23 @@ internal class SavedEntry(
 
 /** The save error when a file appeared at the path after the check of the path. */
 internal const val PATH_CHANGED_MESSAGE = "entry changed on disk · check the path and try again"
+
+/** Checks on disk if a new entry can use a path. */
+internal fun interface InsertPathChecker {
+    suspend fun checkInsertPath(path: EntryPath): InsertPathCheck
+}
+
+internal sealed interface InsertPathCheck {
+    data object Available : InsertPathCheck
+
+    class Existing(
+        val digest: ByteArray,
+    ) : InsertPathCheck
+
+    class Unavailable(
+        val message: String,
+    ) : InsertPathCheck
+}
 
 internal class EntrySaveError(
     override val message: String,

@@ -3,7 +3,6 @@ package com.zangetsu101.pass.onboarding.gpgimport
 
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.GpgImportValidationId
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class GpgImportChecklistTest {
@@ -21,8 +20,11 @@ class GpgImportChecklistTest {
             ),
             groups.map { it.id },
         )
-        assertEquals(List(5) { StepStatus.NOT_CHECKED }, groups.map { it.status })
-        groups.forEach { assertNull(it.detail) }
+        assertEquals(
+            listOf(StepStatus.NOT_CHECKED, StepStatus.NOT_CHECKED, StepStatus.NOT_CHECKED, StepStatus.NOT_CHECKED, StepStatus.NOT_CHECKED),
+            groups.map { it.status },
+        )
+        assertEquals(listOf(null, null, null, null, null), groups.map { it.detail })
     }
 
     @Test

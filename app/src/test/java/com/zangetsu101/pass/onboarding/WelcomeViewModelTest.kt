@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -15,7 +16,9 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,7 +30,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30, 35])
 class WelcomeViewModelTest {
-    private val context = mockk<Context>()
+    private val context = ApplicationProvider.getApplicationContext<Context>()
     private val manager = mockk<BiometricManager>()
 
     @Before
@@ -52,7 +55,8 @@ class WelcomeViewModelTest {
         val vm = WelcomeViewModel(context)
 
         assertFalse(vm.state.value.isReady)
-        assertTrue(vm.state.value.primaryFailure is PreflightFailure.BiometricNotEnrolled)
+        assertEquals(CheckResult.Fail("not enrolled"), vm.state.value.biometric)
+        assertEquals(PreflightFailure.BiometricNotEnrolled, vm.state.value.primaryFailure)
     }
 
     @Test
@@ -64,5 +68,7 @@ class WelcomeViewModelTest {
         vm.recheck()
 
         assertTrue(vm.state.value.isReady)
+        assertEquals(CheckResult.Pass("enrolled"), vm.state.value.biometric)
+        assertNull(vm.state.value.primaryFailure)
     }
 }

@@ -2,100 +2,188 @@
 package com.zangetsu101.pass.update
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class GitHubReleaseSourceTest {
-    private val api = "https://api.github.com/repos/${GitHubReleaseSource.REPOSITORY}"
     private val http = FakeUpdateHttp()
     private val source = GitHubReleaseSource(http)
 
-    private fun releaseJson(
-        tag: String,
-        prerelease: Boolean,
-        publishedAt: String,
-        withMeta: Boolean = true,
-        body: String = "## What's changed\\n\\n- fix\\n\\n## Checksum\\n\\nabc",
-    ): String {
-        val apk = "pass-android-$tag.apk"
-        val base = "https://github.com/download/$tag"
-        val meta = if (withMeta) """,{"name":"release-meta.json","size":80,"browser_download_url":"$base/release-meta.json"}""" else ""
-        return """
-            {"tag_name":"$tag","body":"$body","draft":false,"prerelease":$prerelease,"published_at":"$publishedAt",
-             "assets":[{"name":"$apk","size":6400000,"browser_download_url":"$base/$apk"},
-                       {"name":"$apk.sha256","size":90,"browser_download_url":"$base/$apk.sha256"}$meta]}
-            """.trimIndent()
-    }
-
-    private fun serveMeta(
+    /** A release with the three assets that CI uploads. Its metadata gives versionCode [versionCode]. */
+    private fun ciRelease(
         tag: String,
         versionCode: Long,
-        versionName: String,
-    ) {
-        http.texts["https://github.com/download/$tag/release-meta.json"] =
-            """{"versionCode":$versionCode,"versionName":"$versionName","apk":"pass-android-$tag.apk"}"""
+        novemberDay: Int,
+        prerelease: Boolean = false,
+        draft: Boolean = false,
+        withMeta: Boolean = true,
+        withApk: Boolean = true,
+        withChecksum: Boolean = true,
+        metaApk: String? = "pass-android-$tag.apk",
+        apk: String = "pass-android-$tag.apk",
+        meta: String = releaseMeta(versionCode, "name of $tag", metaApk),
+    ): JsonObject {
+        val base = "https://github.com/download/$tag"
+        http.text("$base/release-meta.json", meta)
+        return releaseJson(
+            tag = tag,
+            publishedAt = "2026-11-%02dT00:00:00Z".format(novemberDay),
+            prerelease = prerelease,
+            draft = draft,
+            body = "## What's changed\n\n- fix\n\n## Download / Install\n\n1. open\n\n## Checksum\n\nabc",
+            assets =
+                listOfNotNull(
+                    Asset("notes.txt", "$base/notes.txt"),
+                    Asset(apk, "$base/$apk", size = 6_400_000).takeIf { withApk },
+                    Asset("$apk.sha256", "$base/$apk.sha256").takeIf { withChecksum },
+                    Asset("release-meta.json", "$base/release-meta.json").takeIf { withMeta },
+                ),
+        )
     }
+
+    private suspend fun nightlyVersionCodes() = source.releases(UpdateChannel.NIGHTLY).map { it.versionCode }
 
     @Test
     fun `stable reads the latest release and its metadata`() =
         runTest {
-            http.texts["$api/releases/latest"] = releaseJson("v0.4.0", prerelease = false, publishedAt = "2026-11-28T00:00:00Z")
-            serveMeta("v0.4.0", 26112800, "0.4.0")
+            http.latestRelease(ciRelease("v0.4.0", 26112800, novemberDay = 28))
 
             val releases = source.releases(UpdateChannel.STABLE)
 
-            val only = releases.single()
-            assertEquals(26112800, only.versionCode)
-            assertEquals("0.4.0", only.versionName)
-            assertEquals("https://github.com/download/v0.4.0/pass-android-v0.4.0.apk", only.apkUrl)
-            assertEquals("https://github.com/download/v0.4.0/pass-android-v0.4.0.apk.sha256", only.sha256Url)
-            assertEquals(6400000, only.apkSizeBytes)
-            assertEquals("## What's changed\n\n- fix", only.notes)
-        }
-
-    @Test
-    fun `a release without metadata, such as v0_3_0, is skipped`() =
-        runTest {
-            http.texts["$api/releases/latest"] =
-                releaseJson("v0.3.0", prerelease = false, publishedAt = "2026-11-01T00:00:00Z", withMeta = false)
-
-            assertTrue(source.releases(UpdateChannel.STABLE).isEmpty())
+            assertEquals(
+                listOf(
+                    AppRelease(
+                        versionCode = 26112800,
+                        versionName = "name of v0.4.0",
+                        tag = "v0.4.0",
+                        prerelease = false,
+                        notes = "## What's changed\n\n- fix",
+                        apkUrl = "https://github.com/download/v0.4.0/pass-android-v0.4.0.apk",
+                        apkSizeBytes = 6_400_000,
+                        sha256Url = "https://github.com/download/v0.4.0/pass-android-v0.4.0.apk.sha256",
+                    ),
+                ),
+                releases,
+            )
         }
 
     @Test
     fun `stable has no releases when GitHub has no latest release`() =
         runTest {
-            http.texts.clear()
-            val notFound =
-                object : UpdateHttp by http {
-                    override suspend fun getText(
-                        url: String,
-                        accept: String?,
-                    ): String = throw HttpStatusException(404, url)
-                }
-
-            assertTrue(GitHubReleaseSource(notFound).releases(UpdateChannel.STABLE).isEmpty())
+            assertEquals(emptyList<AppRelease>(), source.releases(UpdateChannel.STABLE))
         }
 
     @Test
-    fun `nightly reads prereleases and the newest stable release`() =
+    fun `stable fails when GitHub answers the latest release with another error`() =
         runTest {
-            http.texts["$api/releases?per_page=30"] =
-                "[" +
-                listOf(
-                    releaseJson("nightly-26112814", prerelease = true, publishedAt = "2026-11-28T14:00:00Z"),
-                    releaseJson("v0.4.0", prerelease = false, publishedAt = "2026-11-28T00:00:00Z"),
-                    releaseJson("v0.3.0", prerelease = false, publishedAt = "2026-11-01T00:00:00Z", withMeta = false),
-                ).joinToString(",") +
-                "]"
-            serveMeta("nightly-26112814", 26112814, "0.4.0-nightly.26112814")
-            serveMeta("v0.4.0", 26112800, "0.4.0")
+            http.status("$GITHUB_API/releases/latest", 500)
 
-            val releases = source.releases(UpdateChannel.NIGHTLY)
+            assertEquals(500, assertThrows<HttpStatusException> { source.releases(UpdateChannel.STABLE) }.status)
+        }
 
-            assertEquals(listOf(26112814L, 26112800L), releases.map { it.versionCode })
-            assertEquals(listOf(true, false), releases.map { it.prerelease })
+    @Test
+    fun `a release without metadata, such as v0_3_0, is skipped`() =
+        runTest {
+            http.latestRelease(ciRelease("v0.3.0", 0, novemberDay = 1, withMeta = false))
+
+            assertEquals(emptyList<AppRelease>(), source.releases(UpdateChannel.STABLE))
+        }
+
+    @Test
+    fun `a release with malformed metadata is skipped`() =
+        runTest {
+            http.listReleases(
+                ciRelease("nightly-26112814", 26112814, novemberDay = 28, prerelease = true, meta = "{\"versionName\":"),
+                ciRelease("nightly-26112714", 26112714, novemberDay = 27, prerelease = true),
+                ciRelease("v0.4.0", 26112800, novemberDay = 26),
+            )
+
+            assertEquals(listOf(26112714L, 26112800L), nightlyVersionCodes())
+        }
+
+    @Test
+    fun `a release without a SHA-256 asset is skipped`() =
+        runTest {
+            http.latestRelease(ciRelease("v0.4.0", 26112800, novemberDay = 28, withChecksum = false))
+
+            assertEquals(emptyList<AppRelease>(), source.releases(UpdateChannel.STABLE))
+        }
+
+    @Test
+    fun `a release without an APK asset is skipped`() =
+        runTest {
+            http.latestRelease(ciRelease("v0.4.0", 26112800, novemberDay = 28, withApk = false))
+
+            assertEquals(emptyList<AppRelease>(), source.releases(UpdateChannel.STABLE))
+        }
+
+    @Test
+    fun `the first APK is used when the metadata names no asset of the release`() =
+        runTest {
+            http.latestRelease(ciRelease("v0.4.0", 26112800, novemberDay = 28, metaApk = "renamed.apk", apk = "app-release.apk"))
+
+            val release = source.releases(UpdateChannel.STABLE).single()
+
+            assertEquals("https://github.com/download/v0.4.0/app-release.apk", release.apkUrl)
+            assertEquals("https://github.com/download/v0.4.0/app-release.apk.sha256", release.sha256Url)
+        }
+
+    @Test
+    fun `nightly reads the newest prereleases and the newest stable release, newest first`() =
+        runTest {
+            http.listReleases(
+                ciRelease("v0.3.0", 26110100, novemberDay = 1),
+                ciRelease("nightly-26112714", 26112714, novemberDay = 27, prerelease = true),
+                ciRelease("v0.4.0", 26112800, novemberDay = 28),
+                ciRelease("nightly-26112814", 26112814, novemberDay = 29, prerelease = true),
+            )
+
+            assertEquals(listOf(26112814L, 26112714L, 26112800L), nightlyVersionCodes())
+        }
+
+    @Test
+    fun `nightly skips drafts`() =
+        runTest {
+            http.listReleases(
+                ciRelease("nightly-26112814", 26112814, novemberDay = 29, prerelease = true, draft = true),
+                ciRelease("v0.5.0", 26112900, novemberDay = 28, draft = true),
+                ciRelease("v0.4.0", 26112800, novemberDay = 27),
+            )
+
+            assertEquals(listOf(26112800L), nightlyVersionCodes())
+        }
+
+    @Test
+    fun `nightly keeps all of five prereleases`() =
+        runTest {
+            http.listReleases(
+                *(1..5).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
+                ciRelease("v0.4.0", 26112800, novemberDay = 6),
+            )
+
+            assertEquals(listOf(5L, 4L, 3L, 2L, 1L, 26112800L), nightlyVersionCodes())
+        }
+
+    @Test
+    fun `nightly keeps the five newest of six prereleases`() =
+        runTest {
+            http.listReleases(
+                *(1..6).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
+                ciRelease("v0.4.0", 26112800, novemberDay = 7),
+            )
+
+            assertEquals(listOf(6L, 5L, 4L, 3L, 2L, 26112800L), nightlyVersionCodes())
+        }
+
+    @Test
+    fun `nightly reads the latest release when page 1 has no stable release`() =
+        runTest {
+            http.listReleases(ciRelease("nightly-26112814", 26112814, novemberDay = 28, prerelease = true))
+            http.latestRelease(ciRelease("v0.4.0", 26112800, novemberDay = 1))
+
+            assertEquals(listOf(26112814L, 26112800L), nightlyVersionCodes())
         }
 
     @Test

@@ -16,6 +16,9 @@ Use lowercase for all labels in the app.
 
 ## Test Infrastructure
 
+- Format: `./gradlew formatKotlin`
+- CI check: `./gradlew :app:testDebugUnitTest :app:lintDebug lintKotlin :app:assembleDebug`
+
 End-to-end tests use Maestro. See `e2e/README.md` for setup, flows, and the test repo.
 
 ## Explanation Style

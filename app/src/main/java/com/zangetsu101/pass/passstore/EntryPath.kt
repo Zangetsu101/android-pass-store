@@ -26,7 +26,7 @@ internal class EntryPath(
             segments.any { it.startsWith('.') } -> "a path segment cannot start with a dot"
             value.endsWith(".gpg", ignoreCase = true) -> "leave off the .gpg extension"
             value.any { it in "\\:*?\"<>|" || it.isISOControl() } -> "path has an invalid character"
-            segments.any { windowsDeviceName.matches(it.substringBefore('.').trimEnd()) } -> "path uses a name reserved by Windows"
+            segments.any { windowsDeviceName.matches(it.substringBefore('.').trimEnd()) } -> "path uses a name reserved by windows"
             parents.any { it.endsWith(' ') || it.endsWith('.') } -> "a folder name cannot end with a space or dot"
             else -> null
         }

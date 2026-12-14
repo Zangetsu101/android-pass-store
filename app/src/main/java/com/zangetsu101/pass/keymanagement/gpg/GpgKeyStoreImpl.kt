@@ -13,6 +13,9 @@ import org.bouncycastle.openpgp.PGPSecretKeyRing
 import org.bouncycastle.openpgp.api.OpenPGPKey
 import org.bouncycastle.openpgp.operator.bc.BcPBESecretKeyDecryptorBuilder
 import org.bouncycastle.openpgp.operator.bc.BcPGPDigestCalculatorProvider
+import org.bouncycastle.util.BigIntegers
+
+private const val ED25519_SEED_SIZE = 32
 
 class GpgKeyStoreImpl(
     private val cryptoStore: PlainCryptoStore,
@@ -25,12 +28,14 @@ class GpgKeyStoreImpl(
 
     override fun exists(): Boolean = cryptoStore.exists()
 
+    private fun requireKey() = check(exists()) { "no gpg key imported" }
+
     override fun delete() = cryptoStore.delete()
 
     override fun storeImportedGpgKey(armoredKey: String) = store(armoredKey.toByteArray())
 
     override fun validatePassphrase(passphrase: String) {
-        check(exists()) { "No GPG key imported" }
+        requireKey()
         val keys = storedKeyRing()
         val decryptor =
             BcPBESecretKeyDecryptorBuilder(BcPGPDigestCalculatorProvider())
@@ -44,7 +49,7 @@ class GpgKeyStoreImpl(
     }
 
     override fun loadAndUnlock(passphrase: String): GpgPrivateKey {
-        check(exists()) { "No GPG key imported" }
+        requireKey()
         val keys = storedKeyRing()
         val decryptor =
             BcPBESecretKeyDecryptorBuilder(BcPGPDigestCalculatorProvider())
@@ -108,7 +113,7 @@ class GpgKeyStoreImpl(
         passphrase: String,
         keyId: Long,
     ): ByteArray {
-        check(exists()) { "No GPG key imported" }
+        requireKey()
         val keys = storedKeyRing()
         val decryptor =
             BcPBESecretKeyDecryptorBuilder(BcPGPDigestCalculatorProvider())
@@ -119,9 +124,9 @@ class GpgKeyStoreImpl(
         return try {
             val pgpPrivKey = secretKey.extractPrivateKey(decryptor)
             when (val packet = pgpPrivKey.privateKeyDataPacket) {
+                // OpenPGP stores the secret as an MPI. An MPI drops leading zero bytes.
                 is EdSecretBCPGKey -> {
-                    val bytes = packet.x.toByteArray()
-                    if (bytes.size == 33 && bytes[0] == 0.toByte()) bytes.copyOfRange(1, 33) else bytes.copyOf(32)
+                    BigIntegers.asUnsignedByteArray(ED25519_SEED_SIZE, packet.x)
                 }
 
                 else -> {

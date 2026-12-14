@@ -32,6 +32,7 @@ import org.eclipse.jgit.api.errors.TransportException
 import org.eclipse.jgit.diff.DiffEntry
 import org.eclipse.jgit.dircache.DirCacheEditor
 import org.eclipse.jgit.dircache.DirCacheEntry
+import org.eclipse.jgit.errors.NoRemoteRepositoryException
 import org.eclipse.jgit.lib.Constants
 import org.eclipse.jgit.lib.ObjectId
 import org.eclipse.jgit.lib.ObjectInserter
@@ -55,6 +56,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.Security
+import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,6 +69,7 @@ private val GITHUB_HOST_FINGERPRINTS =
     )
 
 internal val Context.gitSyncDataStore by preferencesDataStore("git_sync")
+private const val PUSH_REJECTED_MESSAGE = "the remote rejected the push. check that your ssh key has write access and try again."
 private val KEY_LAST_SYNC = longPreferencesKey("last_sync_epoch_ms")
 private val KEY_REMOTE_URL = stringPreferencesKey("remote_url")
 private val KEY_REPO_PATH = stringPreferencesKey("repo_path")
@@ -82,6 +85,7 @@ class GitSyncImpl
     constructor(
         @ApplicationContext private val context: Context,
         private val sshKeyStore: SshKeyStore,
+        private val clock: Clock,
     ) : GitSync {
         private val operations = Mutex()
         private val state = MutableStateFlow(SyncState())
@@ -116,23 +120,18 @@ class GitSyncImpl
                         cmd.setProgressMonitor(progressMonitor)
                     }
                     cmd.call().close()
+                    val now = now()
                     context.gitSyncDataStore.edit {
                         it[KEY_REMOTE_URL] = remoteUrl
                         it[KEY_REPO_PATH] = localPath.toAbsolutePath().toString()
-                        it[KEY_LAST_SYNC] = System.currentTimeMillis()
+                        it[KEY_LAST_SYNC] = now.toEpochMilli()
                     }
-                    state.value = SyncState(status = SyncStatus(lastSyncTime = Instant.now()))
+                    state.value = SyncState(status = SyncStatus(lastSyncTime = now))
                     openRepo(localPath.toFile()).use { publishStatus(it) }
-                } catch (e: TransportException) {
-                    val msg = e.message ?: ""
-                    when {
-                        msg.contains("Auth fail") || msg.contains("authentication") -> throw SyncError.AuthFailure()
-                        else -> throw SyncError.CloneFailure(e)
-                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    throw SyncError.CloneFailure(e)
+                    throw remoteError(e) ?: SyncError.CloneFailure(e)
                 }
             }
         }
@@ -151,7 +150,7 @@ class GitSyncImpl
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    val error = syncError(failure, state.value.command ?: "sync")
+                    val error = syncStepError(failure, state.value.command ?: "sync")
                     state.update { it.copy(error = error, completed = false) }
                     throw error
                 } finally {
@@ -176,11 +175,11 @@ class GitSyncImpl
 
             val upstream =
                 repo.resolve(remote.trackingRef)
-                    ?: throw SyncError.RecoveryFailure("The tracked branch is missing. Check the remote branch.")
+                    ?: throw SyncError.RecoveryFailure("the tracked branch is missing. check the remote branch.")
             if (before != upstream) {
                 val base =
                     mergeBase(repo, before, upstream)
-                        ?: throw SyncError.RecoveryFailure("The remote replaced its history. Check the remote branch before syncing.")
+                        ?: throw SyncError.RecoveryFailure("the remote replaced its history. check the remote branch before syncing.")
                 if (base != upstream) {
                     if (base != before) {
                         val localPaths = commitsBetween(git, upstream, before).flatMap { entryPaths(git, it) }.toSet()
@@ -228,7 +227,7 @@ class GitSyncImpl
                         current.unpushed.isEmpty() || git.repository.repositoryState != RepositoryState.SAFE ||
                         !git.status().call().isClean
                     ) {
-                        throw SyncError.RecoveryFailure("The working copy changed. Return home and sync again before discarding.")
+                        throw SyncError.RecoveryFailure("the working copy changed. return home and sync again before discarding.")
                     }
                     withContext(NonCancellable) {
                         git
@@ -245,12 +244,15 @@ class GitSyncImpl
             }
         }
 
+        /** Keeps a Conflict, so that the user can still discard the unpushed commits. */
+        private fun SyncError?.keptConflict(): SyncError.Conflict? = this as? SyncError.Conflict
+
         private fun rebase(
             git: Git,
             upstream: ObjectId,
         ) {
             if (git.repository.repositoryState != RepositoryState.SAFE || !git.status().call().isClean) {
-                throw SyncError.RecoveryFailure("The working copy has unfinished changes. Resolve them before syncing.")
+                throw SyncError.RecoveryFailure("the working copy has unfinished changes. resolve them before syncing.")
             }
             try {
                 val result = git.rebase().setUpstream(upstream).call()
@@ -263,7 +265,7 @@ class GitSyncImpl
                             .map { it.removeSuffix(".gpg") }
                             .sorted()
                     if (conflicts.isNotEmpty()) throw SyncError.Conflict(conflicts)
-                    throw SyncError.RecoveryFailure("Could not rebase the local changes (${result.status}).")
+                    throw SyncError.RecoveryFailure("could not rebase the local changes (${result.status.name.lowercase()}).")
                 }
             } finally {
                 if (git.repository.repositoryState.isRebasing) {
@@ -280,41 +282,41 @@ class GitSyncImpl
             }
         }
 
-        private fun syncError(
+        /** Only a push can be rejected for write access, so [clone] uses [remoteError] and not this function. */
+        private fun syncStepError(
             failure: Exception,
             command: String,
-        ): SyncError =
-            when (failure) {
-                is SyncError -> {
-                    failure
-                }
-
-                is TransportException -> {
-                    val message = failure.message.orEmpty()
-                    when {
-                        message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true) -> {
-                            SyncError.RecoveryFailure(
-                                "The remote rejected the push. Check that your SSH key has write access and try again.",
-                            )
-                        }
-
-                        message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true) -> {
-                            SyncError.AuthFailure()
-                        }
-
-                        else -> {
-                            SyncError.RemoteUnreachable()
-                        }
-                    }
-                }
-
-                else -> {
-                    SyncError.RecoveryFailure("$command failed. Try syncing again.")
-                }
+        ): SyncError {
+            if (failure is SyncError) return failure
+            val message = failure.message.orEmpty()
+            if (failure is TransportException &&
+                (message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true))
+            ) {
+                return SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
             }
+            return remoteError(failure) ?: SyncError.RecoveryFailure("$command failed. try syncing again.")
+        }
+
+        /** Returns null when the failure did not come from the remote. */
+        private fun remoteError(failure: Exception): SyncError? {
+            // JGit wraps this cause in InvalidRemoteException for a clone or a fetch, and in TransportException for a push.
+            if (generateSequence<Throwable>(failure) { it.cause }.any { it is NoRemoteRepositoryException }) {
+                return SyncError.RemoteNotFound()
+            }
+            if (failure !is TransportException) return null
+            val message = failure.message.orEmpty()
+            return if (message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true)) {
+                SyncError.AuthFailure()
+            } else {
+                SyncError.RemoteUnreachable()
+            }
+        }
+
+        /** The time from [clock], in the millisecond precision of the stored sync time. */
+        private fun now(): Instant = Instant.ofEpochMilli(clock.millis())
 
         private suspend fun recordSyncTime(): Instant {
-            val now = Instant.ofEpochMilli(System.currentTimeMillis())
+            val now = now()
             try {
                 context.gitSyncDataStore.edit { it[KEY_LAST_SYNC] = now.toEpochMilli() }
             } catch (failure: IOException) {
@@ -541,7 +543,7 @@ class GitSyncImpl
                                 }
                             }
                         state.update {
-                            it.copy(error = it.error as? SyncError.Conflict, completed = false)
+                            it.copy(error = it.error.keptConflict(), completed = false)
                         }
                         publishStatus(git)
                         FileCommitInfo(commit.name.take(7), Instant.ofEpochSecond(commit.commitTime.toLong()))
@@ -555,11 +557,18 @@ class GitSyncImpl
                     val remote = remoteBranch(git)
                     if (git.repository.resolve(remote.trackingRef) == git.repository.resolve(Constants.HEAD)) return@use
 
-                    state.update { it.copy(command = "git push ${remote.name}") }
+                    val command = "git push ${remote.name}"
+                    state.update { it.copy(command = command) }
                     try {
                         pushBranch(git, remote, remoteSshKey()?.let(::makeSshCallback))
                         recordSyncTime()
                         state.update { it.copy(error = null) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        val error = syncStepError(failure, command)
+                        state.update { it.copy(error = it.error.keptConflict() ?: error) }
+                        throw error
                     } finally {
                         withContext(NonCancellable) {
                             publishStatus(git)
@@ -606,7 +615,7 @@ class GitSyncImpl
                     it.status != RemoteRefUpdate.Status.OK && it.status != RemoteRefUpdate.Status.UP_TO_DATE
                 }
             ) {
-                throw SyncError.RecoveryFailure("The remote rejected the push. Check that your SSH key has write access and try again.")
+                throw SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
             }
         }
 

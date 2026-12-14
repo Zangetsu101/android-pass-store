@@ -46,4 +46,4 @@ internal fun Repository.committedCaseConflictMessage(path: String): String? {
 private fun caseConflictMessage(
     requested: String,
     existing: String,
-): String = "\"$requested\" conflicts with \"$existing\" on Windows"
+): String = "\"$requested\" conflicts with \"$existing\" on windows"

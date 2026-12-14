@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.addotp
 
-import android.content.Context
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zangetsu101.pass.browser.AutoLock
-import com.zangetsu101.pass.browser.Copied
-import com.zangetsu101.pass.browser.EntryPathChecker
-import com.zangetsu101.pass.browser.InsertPathCheck
-import com.zangetsu101.pass.browser.PassCommand
-import com.zangetsu101.pass.browser.UnlockState
-import com.zangetsu101.pass.browser.copySecretToClipboard
-import com.zangetsu101.pass.browser.type
+import com.zangetsu101.pass.browser.detail.AutoLock
+import com.zangetsu101.pass.browser.detail.Copied
+import com.zangetsu101.pass.browser.detail.UnlockState
+import com.zangetsu101.pass.browser.editor.PassCommand
+import com.zangetsu101.pass.browser.platform.BrowserClock
+import com.zangetsu101.pass.browser.platform.EntryUnlocker
+import com.zangetsu101.pass.browser.platform.SecretClipboard
 import com.zangetsu101.pass.decryption.Credentials
-import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.decryption.EditableEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
 import com.zangetsu101.pass.gitsync.SyncError
@@ -32,16 +28,18 @@ import com.zangetsu101.pass.otp.parseOtp
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryWriter
+import com.zangetsu101.pass.passstore.InsertPathCheck
+import com.zangetsu101.pass.passstore.InsertPathChecker
 import com.zangetsu101.pass.passstore.PATH_CHANGED_MESSAGE
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
 import com.zangetsu101.pass.passstore.SavedEntry
+import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,11 +69,15 @@ internal sealed interface AddOtpUiState {
         val target: OtpTarget,
         val otherMatches: List<String> = emptyList(),
         val unlock: TargetUnlock = TargetUnlock.Locked,
+        val resumed: Boolean = false,
         val codeCopied: Boolean = false,
         val saving: Boolean = false,
         val error: String? = null,
     ) : AddOtpUiState {
         private val decrypted get() = unlock as? TargetUnlock.Decrypted
+
+        /** The unlock state to show. It hides a decrypted entry while the screen is paused, so the recents screenshot shows no secret. */
+        val shownUnlock: TargetUnlock get() = if (decrypted != null && !resumed) TargetUnlock.Locked else unlock
 
         val replacedOtp: OtpLabel? get() = decrypted?.replacedOtp
 
@@ -160,11 +162,11 @@ internal class AddOtpViewModel
     constructor(
         @Assisted private val link: String,
         private val savedState: SavedStateHandle,
-        @ApplicationContext private val context: Context,
+        private val clipboard: SecretClipboard,
+        private val clock: BrowserClock,
         private val passStore: PassStore,
-        private val decryption: Decryption,
         private val writer: EntryWriter,
-        private val pathChecker: EntryPathChecker,
+        private val pathChecker: InsertPathChecker,
         private val sessionOperations: SessionOperations,
         private val preferences: AppPreferences,
     ) : ViewModel() {
@@ -181,7 +183,8 @@ internal class AddOtpViewModel
 
         private var matches = emptyList<String>()
         private var decryptJob: Job? = null
-        private val autoLock = AutoLock(viewModelScope, ::lockTarget)
+        private val autoLock = AutoLock(viewModelScope, clock, ::lockTarget)
+        private var resumed = false
         private var copyHintJob: Job? = null
 
         init {
@@ -231,7 +234,7 @@ internal class AddOtpViewModel
             matches = otpTargetMatches(otp.label, entries)
             // The path is not a secret, so it goes into saved state (ADR 0002).
             val path = savedState.get<String>(PATH_KEY) ?: matches.firstOrNull() ?: defaultOtpPath(otp.label)
-            _state.value = AddOtpUiState.Form(otp, path, targetFor(path), otherMatches(path))
+            _state.value = AddOtpUiState.Form(otp, path, targetFor(path), otherMatches(path), resumed = resumed)
         }
 
         fun updatePath(value: String) {
@@ -254,8 +257,8 @@ internal class AddOtpViewModel
             }
         }
 
-        fun decrypt(activity: FragmentActivity) {
-            refreshLock()
+        fun decrypt(unlocker: EntryUnlocker) {
+            lockIfExpired()
             val form = _state.value as? AddOtpUiState.Form ?: return
             val target = form.target as? OtpTarget.Existing ?: return
             if (form.unlock is TargetUnlock.Decrypting || form.unlock is TargetUnlock.Decrypted) return
@@ -264,7 +267,7 @@ internal class AddOtpViewModel
                 viewModelScope.launch {
                     val unlock =
                         try {
-                            val decrypted = decryption.decryptForEntryDetail(target.entry, activity)
+                            val decrypted = unlocker.unlock(target.entry)
                             val raw = decrypted.rawEntry ?: throw IllegalStateException("couldn't read this entry")
                             val source = EntryEditSource(EditableEntry(raw.plaintext), raw.ciphertextDigest)
                             TargetUnlock.Decrypted(form.path, source, UnlockState.Decrypted(decrypted.credentials))
@@ -284,9 +287,19 @@ internal class AddOtpViewModel
                 }
         }
 
-        fun hasUnexpiredDetails(): Boolean = autoLock.isUnexpired
+        /**
+         * A paused screen shows no secret, but keeps the decrypted entry until its deadline.
+         * A resumed screen locks at once when the deadline passed while it was paused.
+         */
+        fun onLifecycleChanged(resumed: Boolean) {
+            this.resumed = resumed
+            lockIfExpired()
+            updateForm { it.copy(resumed = resumed) }
+        }
 
-        fun refreshLock() = autoLock.refresh()
+        private fun lockIfExpired() {
+            if (autoLock.isExpired) lockTarget()
+        }
 
         private fun lockTarget() {
             autoLock.stop()
@@ -329,7 +342,7 @@ internal class AddOtpViewModel
         }
 
         private suspend fun insert(path: EntryPath): Pair<PassEntry, SavedEntry> {
-            when (val check = pathChecker.check(path)) {
+            when (val check = pathChecker.checkInsertPath(path)) {
                 InsertPathCheck.Available -> Unit
                 is InsertPathCheck.Existing -> throw EntrySaveError(PATH_CHANGED_MESSAGE)
                 is InsertPathCheck.Unavailable -> throw EntrySaveError(check.message)
@@ -344,7 +357,7 @@ internal class AddOtpViewModel
 
         fun copyCode() {
             val form = _state.value as? AddOtpUiState.Form ?: return
-            copy("otp", form.otp.code(System.currentTimeMillis() / 1000))
+            copy("otp", form.otp.code(clock.epochSeconds()))
             updateForm { it.copy(codeCopied = true) }
             copyHintJob?.cancel()
             copyHintJob =
@@ -359,7 +372,7 @@ internal class AddOtpViewModel
         fun toggleFieldReveal(index: Int) = updateDecrypted { it.toggleField(index) }
 
         fun copySecret() {
-            refreshLock()
+            lockIfExpired()
             val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
             if (view.credentials.secret.isEmpty()) return
             val target = form()?.target as? OtpTarget.Existing ?: return
@@ -368,7 +381,7 @@ internal class AddOtpViewModel
         }
 
         fun copyField(index: Int) {
-            refreshLock()
+            lockIfExpired()
             val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
             val field = view.notes.fields.getOrNull(index) ?: return
             copy(field.key, field.value)
@@ -379,13 +392,13 @@ internal class AddOtpViewModel
             label: String,
             value: String,
         ) {
-            copySecretToClipboard(context, label, value, clipboardTimeoutSeconds.value * 1000L)
+            clipboard.copy(label, value, clipboardTimeoutSeconds.value * 1000L)
         }
 
         private fun form() = _state.value as? AddOtpUiState.Form
 
         private fun updateDecrypted(update: (UnlockState.Decrypted) -> UnlockState.Decrypted) {
-            refreshLock()
+            lockIfExpired()
             updateForm { form ->
                 val unlock = form.unlock as? TargetUnlock.Decrypted ?: return@updateForm form
                 form.copy(unlock = unlock.copy(view = update(unlock.view)))

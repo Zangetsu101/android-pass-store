@@ -1,41 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.addotp
 
-import android.content.Context
-import android.os.SystemClock
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.SavedStateHandle
-import com.zangetsu101.pass.browser.EntryPathChecker
-import com.zangetsu101.pass.browser.InsertPathCheck
+import com.zangetsu101.pass.browser.platform.EntryUnlocker
+import com.zangetsu101.pass.browser.platform.FakeBrowserClock
+import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
+import com.zangetsu101.pass.browser.platform.SecretCopy
 import com.zangetsu101.pass.decryption.DecryptedEntry
-import com.zangetsu101.pass.decryption.Decryption
-import com.zangetsu101.pass.decryption.EntryEditSource
-import com.zangetsu101.pass.decryption.RawEntry
-import com.zangetsu101.pass.decryption.parseCredentials
-import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.keymanagement.session.BiometricAuthException
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
-import com.zangetsu101.pass.keymanagement.session.SessionOperations
-import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.otp.OtpLabel
-import com.zangetsu101.pass.passstore.EntryPath
-import com.zangetsu101.pass.passstore.EntrySaveError
-import com.zangetsu101.pass.passstore.EntryWriter
+import com.zangetsu101.pass.passstore.InsertPathChecker
 import com.zangetsu101.pass.passstore.PassEntry
-import com.zangetsu101.pass.passstore.PassStore
-import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.preferences.AppPreferences
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
+import com.zangetsu101.pass.testing.FakeSessionOperations
+import com.zangetsu101.pass.testing.TestPassStore
+import com.zangetsu101.pass.testing.testAppPreferences
+import com.zangetsu101.pass.testing.testPassStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -46,79 +30,83 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddOtpViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
-    private val link = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
-    private val passStore = mockk<PassStore>(relaxed = true)
-    private val index = MutableStateFlow(emptyList<PassEntry>())
-    private val decryption = mockk<Decryption>()
-    private val writer = mockk<EntryWriter>()
-    private val checker = mockk<EntryPathChecker>()
-    private val session = MutableStateFlow<SessionState>(SessionState.Active)
-    private val sessionOperations = mockk<SessionOperations>()
-    private val preferences = mockk<AppPreferences>()
-    private val activity = mockk<FragmentActivity>(relaxed = true)
-    private val commit = FileCommitInfo("abc1234", Instant.EPOCH)
+
+    @TempDir lateinit var tempDir: File
+
+    private lateinit var store: TestPassStore
+    private lateinit var preferences: AppPreferences
+    private val session = FakeSessionOperations()
+    private val clipboard = FakeSecretClipboard()
     private var elapsed: Long? = null
+    private val clock = FakeBrowserClock(elapsed = { elapsed ?: testDispatcher.scheduler.currentTime }, epochSeconds = 59)
 
-    private fun entry(path: String): PassEntry {
-        val parts = path.split('/')
-        return PassEntry("$path.gpg", parts.getOrNull(parts.size - 2), parts.last(), File("$path.gpg"))
-    }
-
-    private val github = entry("dev/github.com/alice")
-    private val githubWork = entry("dev/github.com/alice-work")
-
-    private fun decrypted(plaintext: String) = DecryptedEntry(parseCredentials(plaintext, "alice"), RawEntry(plaintext, byteArrayOf(1)))
+    private var unlockAnswer: suspend (PassEntry) -> DecryptedEntry = { store.decrypt(it) }
+    private val unlocker = EntryUnlocker { unlockAnswer(it) }
 
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        mockkStatic(SystemClock::class)
-        every { SystemClock.elapsedRealtime() } answers { elapsed ?: testDispatcher.scheduler.currentTime }
-        index.value = listOf(githubWork, github, entry("cards/visa/personal").copy(isCard = true))
-        every { passStore.index } returns index
-        every { preferences.remoteUrl } returns flowOf("git@github.com:alice/store.git")
-        every { preferences.clipboardTimeoutSeconds } returns flowOf(45)
-        every { sessionOperations.sessionState } returns session
     }
 
     @AfterEach
     fun tearDown() {
         Dispatchers.resetMain()
-        unmockkStatic(SystemClock::class)
     }
 
-    private fun TestScope.viewModel(uri: String = link): AddOtpViewModel {
+    /** Runs [body] with a set-up app and a store that has two GitHub logins and a card. */
+    private fun addOtpTest(body: suspend TestScope.() -> Unit) =
+        runTest(testDispatcher) {
+            store = testPassStore(tempDir)
+            preferences = testAppPreferences(tempDir)
+            preferences.setRemoteUrl("git@github.com:alice/store.git")
+            store.write(GITHUB, "pw\nusername: alice\n")
+            store.write("dev/github.com/alice-work.gpg", "work\n")
+            store.write("cards/visa/personal.gpg", "4111111111111111\n")
+            body()
+        }
+
+    private fun TestScope.viewModel(uri: String = LINK): AddOtpViewModel {
         val vm =
             AddOtpViewModel(
                 uri,
                 SavedStateHandle(),
-                mockk<Context>(relaxed = true),
-                passStore,
-                decryption,
-                writer,
-                checker,
-                sessionOperations,
+                clipboard,
+                clock,
+                store.passStore,
+                store.writer,
+                InsertPathChecker(store.writer::checkInsertPath),
+                session,
                 preferences,
             )
         runCurrent()
+        vm.onLifecycleChanged(resumed = true)
         return vm
     }
 
+    /** Opens the form and decrypts the entry that it found. */
+    private fun TestScope.decrypted(uri: String = LINK) =
+        viewModel(uri).apply {
+            decrypt(unlocker)
+            runCurrent()
+        }
+
     private val AddOtpViewModel.form get() = state.value as AddOtpUiState.Form
+
+    private val AddOtpUiState.Form.commandText get() = command.parts.joinToString(" ") { it.text }
 
     @Test
     fun `a link that pass cannot read opens the error screen without the secret`() =
-        runTest {
+        addOtpTest {
             val invalid = viewModel("otpauth://totp/Acme:alice?secret=1").state.value as AddOtpUiState.Rejected
             assertEquals("invalid otpauth uri", invalid.reason)
             assertEquals(OtpLabel("Acme", "alice"), invalid.label)
@@ -130,8 +118,8 @@ class AddOtpViewModelTest {
 
     @Test
     fun `a device with no store asks the user to set up pass first`() =
-        runTest {
-            every { preferences.remoteUrl } returns flowOf("")
+        addOtpTest {
+            preferences.setRemoteUrl("")
 
             val rejected = viewModel().state.value as AddOtpUiState.Rejected
 
@@ -141,11 +129,11 @@ class AddOtpViewModelTest {
 
     @Test
     fun `the best match fills the path and the other matches are suggestions`() =
-        runTest {
+        addOtpTest {
             val form = viewModel().form
 
             assertEquals("dev/github.com/alice", form.path)
-            assertEquals(OtpTarget.Existing(github), form.target)
+            assertEquals(GITHUB, (form.target as OtpTarget.Existing).entry.path)
             assertEquals(listOf("dev/github.com/alice-work"), form.otherMatches)
             assertEquals(TargetUnlock.Locked, form.unlock)
             assertFalse(form.canSave)
@@ -153,18 +141,18 @@ class AddOtpViewModelTest {
 
     @Test
     fun `with no match the path is the default path for a new entry`() =
-        runTest {
+        addOtpTest {
             val form = viewModel("otpauth://totp/Amazon%20Web%20Services:alice?secret=JBSWY3DPEHPK3PXP").form
 
             assertEquals("otp/amazon-web-services/alice", form.path)
             assertEquals(OtpTarget.New, form.target)
-            assertEquals("pass otp insert otp/amazon-web-services/alice", form.command.parts.joinToString(" ") { it.text })
+            assertEquals("pass otp insert otp/amazon-web-services/alice", form.commandText)
             assertTrue(form.canSave)
         }
 
     @Test
     fun `a card or an invalid path cannot take the otp`() =
-        runTest {
+        addOtpTest {
             val vm = viewModel()
 
             vm.updatePath("cards/visa/personal")
@@ -178,116 +166,117 @@ class AddOtpViewModelTest {
 
     @Test
     fun `a decrypt shows the entry and a save appends the otp line`() =
-        runTest {
-            val target = decrypted("pw\nusername: alice\n")
-            coEvery { decryption.decryptForEntryDetail(github, activity) } returns target
-            val saved = SavedEntry(decrypted("pw\nusername: alice\n$link\n"), commit)
-            coEvery { writer.addOtp(github, any(), link) } returns saved
-            val vm = viewModel()
-
-            vm.decrypt(activity)
-            runCurrent()
+        addOtpTest {
+            val vm = decrypted()
             val unlock = vm.form.unlock as TargetUnlock.Decrypted
             assertEquals("pw", String(unlock.credentials.secret))
-            assertEquals(
-                "pass otp append dev/github.com/alice",
-                vm.form.command.parts
-                    .joinToString(" ") { it.text },
-            )
-            assertEquals(null, vm.form.replacedOtp)
+            assertEquals("pass otp append dev/github.com/alice", vm.form.commandText)
+            assertNull(vm.form.replacedOtp)
+            assertEquals("+ 1 otp line", vm.form.lineSummary)
 
             vm.save()
             runCurrent()
 
-            coVerify { writer.addOtp(github, match<EntryEditSource> { !it.entry.hasOtp }, link) }
-            assertEquals(AddOtpUiState.Saved(github, saved), vm.state.value)
+            val saved = vm.state.value as AddOtpUiState.Saved
+            assertEquals(GITHUB, saved.entry.path)
+            assertEquals("pw\nusername: alice\n$LINK\n", store.read(GITHUB))
+            assertEquals(listOf("Append OTP secret for dev/github.com/alice."), store.git.messages)
         }
 
     @Test
     fun `an entry with an otp line shows the replace and its force flag`() =
-        runTest {
-            coEvery { decryption.decryptForEntryDetail(github, activity) } returns
-                decrypted("pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
-            val vm = viewModel()
+        addOtpTest {
+            store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
 
-            vm.decrypt(activity)
-            runCurrent()
+            val vm = decrypted()
 
             assertEquals("GitHub · alice-old", vm.form.replacedOtp?.name)
-            assertEquals(
-                "pass otp append -f dev/github.com/alice",
-                vm.form.command.parts
-                    .joinToString(" ") { it.text },
-            )
+            assertEquals("pass otp append -f dev/github.com/alice", vm.form.commandText)
             assertEquals("replaces the otp line", vm.form.lineSummary)
         }
 
     @Test
     fun `the replace row names an old line that pass cannot read`() =
-        runTest {
-            coEvery { decryption.decryptForEntryDetail(github, activity) } returns
-                decrypted("pw\notpauth://hotp/Old:bob?secret=MY&counter=0\n")
-            val vm = viewModel()
+        addOtpTest {
+            store.write(GITHUB, "pw\notpauth://hotp/Old:bob?secret=MY&counter=0\n")
 
-            vm.decrypt(activity)
-            runCurrent()
+            val vm = decrypted()
 
             assertEquals("Old · bob", vm.form.replacedOtp?.name)
         }
 
     @Test
     fun `another path, a cancelled prompt or the end of the session locks the form`() =
-        runTest {
-            coEvery { decryption.decryptForEntryDetail(any(), activity) } returns decrypted("pw\n")
-            val vm = viewModel()
-            vm.decrypt(activity)
-            runCurrent()
+        addOtpTest {
+            val vm = decrypted()
 
             vm.updatePath("dev/github.com/alice-work")
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
 
-            vm.decrypt(activity)
+            vm.decrypt(unlocker)
             runCurrent()
-            session.value = SessionState.Inactive(EndReason.TIMEOUT)
+            session.endSession(EndReason.TIMEOUT)
             runCurrent()
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
 
-            session.value = SessionState.Active
-            coEvery { decryption.decryptForEntryDetail(any(), activity) } throws BiometricAuthException("cancelled")
-            vm.decrypt(activity)
+            session.createSession("testpass")
+            unlockAnswer = { throw BiometricAuthException("cancelled") }
+            vm.decrypt(unlocker)
             runCurrent()
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
         }
 
     @Test
     fun `the decrypted entry locks after a minute as on entry detail`() =
-        runTest {
-            coEvery { decryption.decryptForEntryDetail(github, activity) } returns decrypted("pw\n")
-            val vm = viewModel()
-            vm.decrypt(activity)
-            runCurrent()
+        addOtpTest {
+            val vm = decrypted()
 
-            advanceTimeBy(59_000)
-            assertTrue(vm.hasUnexpiredDetails())
-            advanceTimeBy(1_001)
+            advanceTimeBy(59_999)
+            assertTrue(vm.form.unlock is TargetUnlock.Decrypted)
+            advanceTimeBy(2)
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
 
-            vm.decrypt(activity)
+            vm.decrypt(unlocker)
             runCurrent()
+            vm.onLifecycleChanged(resumed = false)
             elapsed = testScheduler.currentTime + 60_000
-            assertFalse(vm.hasUnexpiredDetails())
-            vm.refreshLock()
+            vm.onLifecycleChanged(resumed = true)
             assertEquals(TargetUnlock.Locked, vm.form.unlock)
         }
 
     @Test
-    fun `a decrypt with no session asks for the passphrase`() =
-        runTest {
-            coEvery { decryption.decryptForEntryDetail(github, activity) } throws SessionError.NoActiveSession()
-            val vm = viewModel()
+    fun `a paused screen hides the decrypted entry until it resumes`() =
+        addOtpTest {
+            val vm = decrypted()
 
-            vm.decrypt(activity)
-            runCurrent()
+            vm.onLifecycleChanged(resumed = false)
+            assertEquals(TargetUnlock.Locked, vm.form.shownUnlock)
+
+            vm.onLifecycleChanged(resumed = true)
+            assertTrue(vm.form.shownUnlock is TargetUnlock.Decrypted)
+        }
+
+    @Test
+    fun `copies go to the clipboard with the timeout from the settings`() =
+        addOtpTest {
+            preferences.setClipboardTimeout(30)
+            val vm = decrypted()
+
+            vm.copyCode()
+            vm.copySecret()
+
+            assertEquals(
+                listOf(SecretCopy("otp", "996554", 30_000), SecretCopy("password", "pw", 30_000)),
+                clipboard.copies,
+            )
+            assertTrue(vm.form.codeCopied)
+        }
+
+    @Test
+    fun `a decrypt with no session asks for the passphrase`() =
+        addOtpTest {
+            unlockAnswer = { throw SessionError.NoActiveSession() }
+            val vm = decrypted()
 
             assertEquals(TargetUnlock.NeedsSession, vm.form.unlock)
             vm.cancelSession()
@@ -296,42 +285,43 @@ class AddOtpViewModelTest {
 
     @Test
     fun `a save to a new path makes an OTP-only Entry`() =
-        runTest {
-            val path = "otp/github/alice"
-            val created = entry(path)
-            val saved = SavedEntry(decrypted("$link\n"), commit)
-            coEvery { checker.check(any()) } returns InsertPathCheck.Available
-            coEvery { writer.insertOtp(match<EntryPath> { it.value == path }, link) } coAnswers {
-                index.value = index.value + created
-                saved
-            }
+        addOtpTest {
             val vm = viewModel()
-            vm.updatePath(path)
+            vm.updatePath("otp/github/alice")
             assertEquals("1 line · otp only", vm.form.lineSummary)
 
             vm.save()
             runCurrent()
 
-            assertEquals(AddOtpUiState.Saved(created, saved), vm.state.value)
+            val saved = vm.state.value as AddOtpUiState.Saved
+            assertEquals("otp/github/alice.gpg", saved.entry.path)
+            assertEquals("$LINK\n", store.read("otp/github/alice.gpg"))
+            assertEquals(listOf("Add OTP secret for otp/github/alice to store."), store.git.messages)
         }
 
     @Test
     fun `a failed save shows its message and keeps the form`() =
-        runTest {
-            coEvery { checker.check(any()) } returns InsertPathCheck.Unavailable("path is already in use")
+        addOtpTest {
             val vm = viewModel()
-            vm.updatePath("dev/github.com")
+            vm.updatePath("dev/GitHub.com/bob")
             vm.save()
             runCurrent()
-            assertEquals("path is already in use", vm.form.error)
+            assertEquals("\"GitHub.com\" conflicts with \"github.com\" on windows", vm.form.error)
 
-            coEvery { checker.check(any()) } returns InsertPathCheck.Available
-            coEvery { writer.insertOtp(any(), any()) } throws EntrySaveError("entry changed on disk · check the path and try again")
+            vm.updatePath("otp/github/alice")
+            store.write("otp/github/alice.gpg", "pw\n")
             vm.save()
             runCurrent()
             assertEquals("entry changed on disk · check the path and try again", vm.form.error)
             assertFalse(vm.form.saving)
-            vm.updatePath("otp/github/alice")
-            assertSame(null, vm.form.error)
+            assertEquals("pw\n", store.read("otp/github/alice.gpg"))
+
+            vm.updatePath("otp/github/bob")
+            assertNull(vm.form.error)
         }
+
+    private companion object {
+        const val LINK = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
+        const val GITHUB = "dev/github.com/alice.gpg"
+    }
 }

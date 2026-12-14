@@ -51,7 +51,7 @@ class SyncPanelViewModel
                 } catch (error: Exception) {
                     discard.value =
                         DiscardState(
-                            error = (error as? SyncError)?.message ?: "Could not finish discarding. Return home and check sync.",
+                            error = (error as? SyncError)?.message ?: "could not finish discarding. return home and check sync.",
                         )
                 }
             }

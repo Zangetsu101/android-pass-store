@@ -4,7 +4,6 @@ package com.zangetsu101.pass.addotp
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,10 +29,10 @@ import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.zangetsu101.pass.MainActivity
-import com.zangetsu101.pass.browser.EntryDetailScreen
-import com.zangetsu101.pass.browser.EntryDetailViewModel
-import com.zangetsu101.pass.keymanagement.session.SessionOperations
-import com.zangetsu101.pass.keymanagement.session.SessionState
+import com.zangetsu101.pass.browser.SavedEntryDetailRoute
+import com.zangetsu101.pass.browser.platform.EntryUnlocker
+import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
+import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.session.SessionStartScreen
 import com.zangetsu101.pass.session.SessionStartViewModel
@@ -51,7 +51,7 @@ import javax.inject.Inject
 class AddOtpActivity : FragmentActivity() {
     @Inject lateinit var entryWriter: EntryWriter
 
-    @Inject lateinit var sessionOperations: SessionOperations
+    @Inject lateinit var decryption: Decryption
 
     private var request by mutableStateOf(LinkRequest(0, ""))
 
@@ -59,20 +59,23 @@ class AddOtpActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         request = LinkRequest(0, intent?.dataString.orEmpty())
         enableEdgeToEdge()
+        val unlocker = EntryUnlocker { entry -> decryption.decryptForEntryDetail(entry, this) }
         setContent {
-            PassTheme {
-                val snackbar = remember { SnackbarHostState() }
-                LaunchedEffect(entryWriter) {
-                    entryWriter.pushFailures.collect { snackbar.showSnackbar("saved locally · push failed") }
-                }
-                Box(Modifier.fillMaxSize()) {
-                    key(
-                        request.count,
-                    ) { AddOtpFlow("add-otp-${request.count}", request.link, sessionOperations, onClose = ::finish, onSetUp = ::openApp) }
-                    SnackbarHost(
-                        hostState = snackbar,
-                        modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
-                    )
+            CompositionLocalProvider(LocalEntryUnlocker provides unlocker) {
+                PassTheme {
+                    val snackbar = remember { SnackbarHostState() }
+                    LaunchedEffect(entryWriter) {
+                        entryWriter.pushFailures.collect { snackbar.showSnackbar("saved locally · push failed") }
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        key(
+                            request.count,
+                        ) { AddOtpFlow("add-otp-${request.count}", request.link, onClose = ::finish, onSetUp = ::openApp) }
+                        SnackbarHost(
+                            hostState = snackbar,
+                            modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
+                        )
+                    }
                 }
             }
         }
@@ -100,14 +103,12 @@ private data class LinkRequest(
 private fun AddOtpFlow(
     flowKey: String,
     link: String,
-    sessionOperations: SessionOperations,
     onClose: () -> Unit,
     onSetUp: () -> Unit,
 ) {
     val viewModel =
         hiltViewModel<AddOtpViewModel, AddOtpViewModel.Factory>(key = flowKey, creationCallback = { factory -> factory.create(link) })
-    val activity = LocalActivity.current as FragmentActivity
-    val sessionState by sessionOperations.sessionState.collectAsState()
+    val unlocker = LocalEntryUnlocker.current
     when (val state = viewModel.state.collectAsState().value) {
         AddOtpUiState.Loading -> {
             PassScaffold {}
@@ -119,14 +120,14 @@ private fun AddOtpFlow(
 
         is AddOtpUiState.Form -> {
             if (state.unlock == TargetUnlock.NeedsSession) {
-                SessionGate(onSuccess = { viewModel.decrypt(activity) }, onBack = viewModel::cancelSession)
+                SessionGate(onSuccess = { viewModel.decrypt(unlocker) }, onBack = viewModel::cancelSession)
             } else {
                 AddOtpForm(viewModel, state, onClose)
             }
         }
 
         is AddOtpUiState.Saved -> {
-            SavedEntryDetail(flowKey, state, sessionState is SessionState.Active, onClose)
+            SavedEntryDetail(flowKey, state, onClose)
         }
     }
 }
@@ -140,7 +141,6 @@ private fun AddOtpFlow(
 private fun SavedEntryDetail(
     flowKey: String,
     state: AddOtpUiState.Saved,
-    sessionActive: Boolean,
     onClose: () -> Unit,
 ) {
     var generation by rememberSaveable { mutableIntStateOf(0) }
@@ -155,16 +155,12 @@ private fun SavedEntryDetail(
         )
         return
     }
-    val viewModel =
-        hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
-            key = "$flowKey-entry-detail-$generation",
-            creationCallback = { factory -> factory.create(state.entry) },
-        )
-    if (generation == 0) remember(viewModel) { viewModel.showSavedEntry(state.saved) }
-    EntryDetailScreen(
-        viewModel = viewModel,
+    SavedEntryDetailRoute(
+        entry = state.entry,
+        saved = state.saved,
+        showSaved = generation == 0,
+        viewModelKey = "$flowKey-entry-detail-$generation",
         onBack = onClose,
-        sessionActive = sessionActive,
         onSessionRequired = { needsSession = true },
     )
 }

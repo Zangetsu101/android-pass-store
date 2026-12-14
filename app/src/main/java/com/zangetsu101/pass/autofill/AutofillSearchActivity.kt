@@ -4,16 +4,12 @@ package com.zangetsu101.pass.autofill
 import android.os.Bundle
 import android.view.autofill.AutofillId
 import androidx.activity.compose.setContent
-import androidx.activity.viewModels
-import com.zangetsu101.pass.browser.EntryBrowserScreen
-import com.zangetsu101.pass.browser.EntryBrowserViewModel
+import com.zangetsu101.pass.browser.AutofillSearchRoute
 import com.zangetsu101.pass.ui.theme.PassTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class AutofillSearchActivity : AutofillBaseActivity() {
-    private val viewModel: EntryBrowserViewModel by viewModels()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -29,13 +25,12 @@ class AutofillSearchActivity : AutofillBaseActivity() {
         }
 
         val initialQuery = intent.getStringExtra(EXTRA_INITIAL_QUERY) ?: ""
-        viewModel.setSearchQuery(initialQuery)
 
         setContent {
             PassTheme {
-                EntryBrowserScreen(
-                    viewModel = viewModel,
-                    onNavigateToEntryDetail = { entry -> authenticate(entry, usernameId, passwordId) },
+                AutofillSearchRoute(
+                    initialQuery = initialQuery,
+                    onSelectEntry = { entry -> authenticate(entry, usernameId, passwordId) },
                 )
             }
         }

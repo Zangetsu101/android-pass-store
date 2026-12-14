@@ -2,48 +2,49 @@
 package com.zangetsu101.pass.session
 
 import app.cash.turbine.test
-import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
+import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
 import com.zangetsu101.pass.keymanagement.session.EndReason
-import com.zangetsu101.pass.keymanagement.session.SessionError
-import com.zangetsu101.pass.keymanagement.session.SessionOperations
+import com.zangetsu101.pass.keymanagement.session.SessionManager
 import com.zangetsu101.pass.keymanagement.session.SessionState
-import com.zangetsu101.pass.preferences.AppPreferences
-import io.mockk.Runs
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.just
-import io.mockk.mockk
+import com.zangetsu101.pass.testing.GPG_PASSPHRASE
+import com.zangetsu101.pass.testing.InMemoryCryptoStore
+import com.zangetsu101.pass.testing.TestSession
+import com.zangetsu101.pass.testing.armoredKey
+import com.zangetsu101.pass.testing.testSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionStartViewModelTest {
-    private val testDispatcher = StandardTestDispatcher()
-    private val gpgKeyOperations: GpgKeyStore = mockk()
-    private val sessionOperations: SessionOperations = mockk()
-    private val appPreferences: AppPreferences = mockk()
+    @TempDir lateinit var tempDir: File
 
-    private val sessionTimeoutFlow = MutableStateFlow(5)
+    private val testDispatcher = StandardTestDispatcher()
+    private val gpgKeyStore =
+        GpgKeyStoreImpl(
+            InMemoryCryptoStore(),
+        ).apply { storeImportedGpgKey(armoredKey()) }
 
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        every { appPreferences.sessionTimeoutMinutes } returns sessionTimeoutFlow
     }
 
     @AfterEach
@@ -51,87 +52,90 @@ class SessionStartViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun createVm(reason: EndReason = EndReason.MANUAL): SessionStartViewModel {
-        every { sessionOperations.sessionState } returns MutableStateFlow(SessionState.Inactive(reason))
-        return SessionStartViewModel(gpgKeyOperations, sessionOperations, appPreferences)
+    private class Screen(
+        val session: TestSession,
+        val manager: SessionManager,
+        val viewModel: SessionStartViewModel,
+    )
+
+    /** Opens the screen after the session ended with [reason], or with no session before it when [reason] is `null`. */
+    private fun screenTest(
+        reason: EndReason? = null,
+        body: suspend TestScope.(Screen) -> Unit,
+    ) = runTest(testDispatcher) {
+        val session = testSession(tempDir)
+        val manager = session.startManager()
+        if (reason != null) {
+            manager.createSession(GPG_PASSPHRASE)
+            manager.endSession(reason)
+        }
+        runCurrent()
+        val viewModel = SessionStartViewModel(gpgKeyStore, manager, session.preferences, testDispatcher)
+        runCurrent()
+        body(Screen(session, manager, viewModel))
     }
 
     @Test
-    fun `init with MANUAL reason sets title to start session`() =
-        runTest(testDispatcher) {
-            val viewModel = createVm(EndReason.MANUAL)
-            advanceUntilIdle()
-            assertEquals("start session", viewModel.state.value.title)
+    fun `with no session before it the title is start session`() =
+        screenTest { screen ->
+            assertEquals("start session", screen.viewModel.state.value.title)
+        }
+
+    @ParameterizedTest
+    @CsvSource(
+        "MANUAL, start session",
+        "BIOMETRIC_CHANGED, security change detected",
+        "TIMEOUT, session expired",
+        "TIMEOUT_CHANGED, session timeout changed",
+    )
+    fun `the title shows why the session ended`(
+        reason: EndReason,
+        title: String,
+    ) = screenTest(reason) { screen ->
+        assertEquals(title, screen.viewModel.state.value.title)
+    }
+
+    @Test
+    fun `the state shows the session timeout from the preferences and its changes`() =
+        screenTest { screen ->
+            screen.session.preferences.setSessionTimeout(7)
+            runCurrent()
+            assertEquals(7, screen.viewModel.state.value.sessionTimeoutMinutes)
+
+            screen.session.preferences.setSessionTimeout(15)
+            runCurrent()
+
+            assertEquals(15, screen.viewModel.state.value.sessionTimeoutMinutes)
         }
 
     @Test
-    fun `init with BIOMETRIC_CHANGED reason sets title to security change detected`() =
-        runTest(testDispatcher) {
-            val viewModel = createVm(EndReason.BIOMETRIC_CHANGED)
-            advanceUntilIdle()
-            assertEquals("security change detected", viewModel.state.value.title)
+    fun `submit with empty passphrase changes nothing and starts no session`() =
+        screenTest { screen ->
+            val before = screen.viewModel.state.value
+
+            screen.viewModel.submit()
+            runCurrent()
+
+            assertEquals(before, screen.viewModel.state.value)
+            assertEquals(SessionState.Inactive(EndReason.MANUAL), screen.manager.sessionState.value)
+            assertFalse(screen.session.keyStore.exists())
         }
 
     @Test
-    fun `init with TIMEOUT reason sets title to session expired`() =
-        runTest(testDispatcher) {
-            val viewModel = createVm(EndReason.TIMEOUT)
-            advanceUntilIdle()
-            assertEquals("session expired", viewModel.state.value.title)
-        }
+    fun `submit with the right passphrase emits loading then success and starts the session`() =
+        screenTest { screen ->
+            screen.viewModel.setPassphrase(GPG_PASSPHRASE)
 
-    @Test
-    fun `init with TIMEOUT_CHANGED reason sets title to session timeout changed`() =
-        runTest(testDispatcher) {
-            val viewModel = createVm(EndReason.TIMEOUT_CHANGED)
-            advanceUntilIdle()
-            assertEquals("session timeout changed", viewModel.state.value.title)
-        }
+            screen.viewModel.state.test {
+                awaitItem()
 
-    @Test
-    fun `new sessionTimeoutMinutes emission updates state`() =
-        runTest(testDispatcher) {
-            val viewModel = createVm()
-            advanceUntilIdle()
-
-            sessionTimeoutFlow.value = 15
-            advanceUntilIdle()
-
-            assertEquals(15, viewModel.state.value.sessionTimeoutMinutes)
-        }
-
-    @Test
-    fun `submit with empty passphrase does not set loading or call createSession`() =
-        runTest(testDispatcher) {
-            val viewModel = createVm()
-            advanceUntilIdle()
-
-            viewModel.submit()
-            advanceUntilIdle()
-
-            assertFalse(viewModel.state.value.loading)
-            coVerify(exactly = 0) { sessionOperations.createSession(any()) }
-        }
-
-    @Test
-    fun `submit success emits loading=true then success=true and loading=false`() =
-        runTest(testDispatcher) {
-            every { gpgKeyOperations.validatePassphrase(any()) } just Runs
-            coEvery { sessionOperations.createSession(any()) } just Runs
-            val viewModel = createVm()
-            advanceUntilIdle()
-            viewModel.setPassphrase("correct-passphrase")
-
-            viewModel.state.test {
-                awaitItem() // current state with passphrase set
-
-                viewModel.submit()
+                screen.viewModel.submit()
 
                 val loading = awaitItem()
                 assertTrue(loading.loading)
                 assertFalse(loading.success)
 
-                advanceUntilIdle()
+                runCurrent()
 
                 val success = awaitItem()
                 assertTrue(success.success)
@@ -139,32 +143,33 @@ class SessionStartViewModelTest {
 
                 cancelAndIgnoreRemainingEvents()
             }
+            assertEquals(SessionState.Active, screen.manager.sessionState.value)
+            assertArrayEquals(GPG_PASSPHRASE.toByteArray(), screen.session.keyStore.stored())
         }
 
     @Test
-    fun `submit with WrongPassphrase emits loading=true then error set and loading=false`() =
-        runTest(testDispatcher) {
-            every { gpgKeyOperations.validatePassphrase(any()) } throws SessionError.WrongPassphrase()
-            val viewModel = createVm()
-            advanceUntilIdle()
-            viewModel.setPassphrase("wrong-passphrase")
+    fun `submit with a wrong passphrase emits loading then the error and starts no session`() =
+        screenTest { screen ->
+            screen.viewModel.setPassphrase("wrong-passphrase")
 
-            viewModel.state.test {
-                awaitItem() // current state with passphrase set
+            screen.viewModel.state.test {
+                awaitItem()
 
-                viewModel.submit()
+                screen.viewModel.submit()
 
                 val loading = awaitItem()
                 assertTrue(loading.loading)
                 assertNull(loading.error)
 
-                advanceUntilIdle()
+                runCurrent()
 
                 val error = awaitItem()
                 assertFalse(error.loading)
-                assertNotNull(error.error)
+                assertEquals("wrong passphrase", error.error)
 
                 cancelAndIgnoreRemainingEvents()
             }
+            assertEquals(SessionState.Inactive(EndReason.MANUAL), screen.manager.sessionState.value)
+            assertFalse(screen.session.keyStore.exists())
         }
 }

@@ -25,6 +25,26 @@ the original line endings and final newline.
 
 **Given Password**: A password that the user typed or changed by hand. A commit for it uses the `pass insert` or `pass edit` message.
 
+**Entry Search**: The search in the entry browser. It never hides an entry. It ranks every entry by the best match of the query with the username, the domain or the path. The search ignores the difference between upper and lower case. An exact match comes first, then a match at the start, then a match inside the text, then the other entries by the fewest changes to the text.
+_Avoid_: filter
+
+## Settings
+
+**Session Timeout**: The time that a session stays active with no use. The default is 5 minutes.
+
+**Clipboard Timeout**: The time after which the app removes a copied secret from the clipboard. The default is 45 seconds.
+
+**Default View**: The layout of the entry browser when it opens: `tree` or `flat`. The default is `tree`.
+
+## App Updates
+
+**Update Channel**: The set of GitHub releases that the app offers as updates. `stable` offers tagged releases that are not prereleases. `nightly` offers nightly prereleases and stable releases, whichever has the higher version. The default is `stable`.
+
+**Automatic Update Check**: The check for a new release when the app opens. It runs at most once in 24 hours on each Update Channel. The 24 hours start at the last check that succeeded. It shows no error.
+_Avoid_: background check, throttle
+
+**Manual Update Check**: The check that the user starts in settings, or that a change of Update Channel starts. It ignores the 24 hours and shows why it failed.
+
 ## OTP Entries
 
 **Password + OTP Entry**: A pass entry with a password on line 1 and an `otpauth://` line below it.
@@ -79,7 +99,7 @@ The `domain` field is expected to be a DNS domain name for login entries. Non-DN
 The app syncs the pass store via JGit over SSH. Key constraints:
 
 - **GitHub only.** Host verification accepts only GitHub's known SSH fingerprints (ed25519, ecdsa-nistp256, rsa). Any other host (GitLab, self-hosted, etc.) will fail host verification.
-- **Manual sync.** Fetch the tracked branch, rebase local commits onto it, then push any unpushed commits. With no local commits, the working copy fast-forwards. When you save an edit, the app tries to push it in the background.
+- **Manual sync.** Fetch the tracked branch, rebase local commits onto it, then push any unpushed commits. With no local commits, the working copy fast-forwards. When you create, edit, or delete an entry, the app commits locally and tries to push in the background.
 - Sync returns a `SyncResult` with `newEntries` (added + modified `.gpg` paths) and `removedEntries` (deleted `.gpg` paths). The result lists a rename as a deletion and an addition.
 
 **Unpushed Commit** — a commit reachable from the device branch and absent from the fetched remote branch. It remains local until a push succeeds.

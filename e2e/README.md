@@ -85,6 +85,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 ## Structure
 
 - `scripts/install.sh` installs the debug APK and downloads pinned public fixture keys.
+  It tries each key push again for up to 60 seconds while the shared storage on the device refuses writes.
 - `scripts/prepare-device.sh` checks enrollment for the current Android user. If a
   fingerprint exists, it preserves the device credentials and skips enrollment.
   Otherwise it enrolls a fingerprint on an emulator using test PIN `1234` and
@@ -92,8 +93,9 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
   until the enrollment screen is ready. An existing different credential is preserved:
   enroll manually or use a fresh test emulator. Unrecognized fingerprint diagnostics
   fail explicitly rather than being treated as an empty enrollment.
-- `scripts/run.sh` prepares the device and runs the selected scenarios with the same
-  reports and diagnostics locally and in CI. Analytics are disabled.
+- `scripts/run.sh` prepares the device and runs the selected scenarios (or a balanced
+  `--shard <index>/<total>` slice of `scenarios/*.yaml`) with the same reports and
+  diagnostics locally and in CI. Analytics are disabled.
 - `scripts/accept-biometric-prompts.sh` runs during the scenarios, because Maestro cannot
   touch the fingerprint sensor. When the app's biometric prompt stays open for 5 seconds,
   it touches the emulator sensor. The delay lets `entry_tap` assert the prompt first.
@@ -133,20 +135,23 @@ These are public test keys: never grant them access to private stores.
 ## GitHub Actions
 
 `.github/workflows/e2e.yml` runs on pushes to `main` (including merges) and manual dispatch.
-It builds the APK before starting the emulator, then invokes `./gradlew e2e`.
-Gradle's task cache avoids rebuilding unchanged output. The job uses KVM,
-pinned Maestro 2.12.1, and no release signing secrets.
+A `build` job runs the script safeguard checks and builds the debug APK once, then uploads it
+to five parallel `maestro` shard jobs. Each shard boots an API 36 emulator with KVM, installs
+the APK directly via `e2e/scripts/install.sh`, and runs `e2e/scripts/run.sh --shard <n>/5`
+with pinned Maestro 2.12.1 and no release signing secrets.
 
-Local output is in `build/e2e/`. CI uploads that directory as
-`maestro-results-<SHA>` for seven days, including the JUnit report and Maestro
+Local output is in `build/e2e/`. CI uploads each shard's directory as
+`maestro-results-<SHA>-shard-<N>` for seven days, including the JUnit report and Maestro
 failure screenshots, hierarchy, and logs. Test assertions are not retried.
 
 ```bash
 gh workflow run e2e.yml --ref <branch>
 ```
 
-Runner credential-preservation checks (no device required):
+Runner checks for credential preservation, fixture pushes, and scenario sharding (no device required):
 
 ```bash
 python3 e2e/scripts/test_prepare_device.py
+python3 e2e/scripts/test_install.py
+python3 e2e/scripts/test_run.py
 ```

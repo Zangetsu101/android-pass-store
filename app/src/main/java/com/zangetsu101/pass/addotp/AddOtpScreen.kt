@@ -2,7 +2,6 @@
 package com.zangetsu101.pass.addotp
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,25 +31,27 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.fragment.app.FragmentActivity
-import com.zangetsu101.pass.browser.DecryptedActions
-import com.zangetsu101.pass.browser.DecryptedContent
-import com.zangetsu101.pass.browser.EditorTopBar
-import com.zangetsu101.pass.browser.EntryPathOptions
-import com.zangetsu101.pass.browser.ErrorMessage
-import com.zangetsu101.pass.browser.NotesSkeleton
-import com.zangetsu101.pass.browser.OtpCard
-import com.zangetsu101.pass.browser.OtpStatusRow
-import com.zangetsu101.pass.browser.PathField
-import com.zangetsu101.pass.browser.PathStatus
-import com.zangetsu101.pass.browser.PathSuggestion
-import com.zangetsu101.pass.browser.PathTone
-import com.zangetsu101.pass.browser.SaveFooter
-import com.zangetsu101.pass.browser.SecretSkeleton
-import com.zangetsu101.pass.browser.rememberResumed
-import com.zangetsu101.pass.browser.type
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.zangetsu101.pass.browser.create.EntryPathOptions
+import com.zangetsu101.pass.browser.create.PathField
+import com.zangetsu101.pass.browser.create.PathStatus
+import com.zangetsu101.pass.browser.create.PathSuggestion
+import com.zangetsu101.pass.browser.create.PathTone
+import com.zangetsu101.pass.browser.detail.DecryptedActions
+import com.zangetsu101.pass.browser.detail.DecryptedContent
+import com.zangetsu101.pass.browser.detail.ErrorMessage
+import com.zangetsu101.pass.browser.detail.NotesSkeleton
+import com.zangetsu101.pass.browser.detail.OtpCard
+import com.zangetsu101.pass.browser.detail.SecretSkeleton
+import com.zangetsu101.pass.browser.edit.OtpStatusRow
+import com.zangetsu101.pass.browser.editor.EditorTopBar
+import com.zangetsu101.pass.browser.editor.SaveFooter
+import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.otp.OtpLabel
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.ui.components.PassPrimaryButton
 import com.zangetsu101.pass.ui.components.PassScaffold
 import com.zangetsu101.pass.ui.components.PassSecondaryButton
@@ -64,11 +66,23 @@ internal fun AddOtpForm(
     form: AddOtpUiState.Form,
     onClose: () -> Unit,
 ) {
-    val activity = LocalActivity.current as FragmentActivity
+    val unlocker = LocalEntryUnlocker.current
     val clipboardTimeoutSeconds by viewModel.clipboardTimeoutSeconds.collectAsState()
-    val resumed = rememberResumed(viewModel, onResume = viewModel::refreshLock)
+    val lifecycleOwner = LocalLifecycleOwner.current
     BackHandler(enabled = !form.saving, onBack = onClose)
-    val unlock = visibleUnlock(form.unlock, resumed, viewModel.hasUnexpiredDetails())
+    DisposableEffect(viewModel, lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> viewModel.onLifecycleChanged(resumed = true)
+                    Lifecycle.Event.ON_PAUSE -> viewModel.onLifecycleChanged(resumed = false)
+                    else -> Unit
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val unlock = form.shownUnlock
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -113,7 +127,7 @@ internal fun AddOtpForm(
             }
             if (form.target is OtpTarget.Existing && unlock !is TargetUnlock.Decrypted) {
                 PassPrimaryButton(
-                    onClick = { viewModel.decrypt(activity) },
+                    onClick = { viewModel.decrypt(unlocker) },
                     label = "decrypt",
                     enabled = unlock !is TargetUnlock.Decrypting,
                     modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp),
@@ -166,16 +180,6 @@ private fun TargetPathField(
             },
     )
 }
-
-/**
- * The unlock state that the form shows. A decrypted entry shows only while the screen is resumed and its minute runs.
- * The collected state can still hold a decrypted entry after the lock check at resume.
- */
-private fun visibleUnlock(
-    unlock: TargetUnlock,
-    resumed: Boolean,
-    unexpired: Boolean,
-): TargetUnlock = if (unlock is TargetUnlock.Decrypted && !(resumed && unexpired)) TargetUnlock.Locked else unlock
 
 /** The other matches of the link. A path that names an entry gets no fuzzy suggestions. */
 private fun targetSuggestions(

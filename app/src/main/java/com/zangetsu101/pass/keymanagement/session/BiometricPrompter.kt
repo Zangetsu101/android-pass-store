@@ -90,4 +90,4 @@ class BiometricAuthException(
     message: String,
 ) : Exception(message)
 
-class BiometricNotEnrolledException : Exception("No strong biometric enrolled")
+class BiometricNotEnrolledException : Exception("no strong biometric enrolled")
