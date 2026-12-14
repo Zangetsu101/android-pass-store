@@ -20,6 +20,7 @@ import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
+import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
@@ -49,6 +50,10 @@ internal sealed class UnlockState {
         val revealedFields: Set<Int> = emptySet(),
     ) : UnlockState() {
         val notes: EntryNotes by lazy { parseEntryNotes(credentials.notes) }
+
+        fun toggleSecret() = copy(secretRevealed = !secretRevealed)
+
+        fun toggleField(index: Int) = copy(revealedFields = if (index in revealedFields) revealedFields - index else revealedFields + index)
     }
 
     data class Failed(
@@ -159,6 +164,8 @@ internal class EntryDetailViewModel
         }
 
         fun onScreenEntered(unlocker: EntryUnlocker) = guard.onScreenEntered(unlocker)
+
+        fun showSavedEntry(saved: SavedEntry) = guard.showSavedFirst(saved.entry) { it.copy(gitStatus = GitStatus.Tracked(saved.commit)) }
 
         fun onScreenDisposed(changingConfigurations: Boolean) {
             if (!changingConfigurations) lock()
@@ -287,7 +294,7 @@ internal class EntryDetailViewModel
 
         fun toggleReveal() {
             val current = guard.decrypted() ?: return
-            updateDecrypted(current.copy(secretRevealed = !current.secretRevealed))
+            updateDecrypted(current.toggleSecret())
         }
 
         fun copySecret() {
@@ -299,8 +306,7 @@ internal class EntryDetailViewModel
 
         fun toggleFieldReveal(index: Int) {
             val current = guard.decrypted() ?: return
-            val revealed = if (index in current.revealedFields) current.revealedFields - index else current.revealedFields + index
-            updateDecrypted(current.copy(revealedFields = revealed))
+            updateDecrypted(current.toggleField(index))
         }
 
         fun copyField(index: Int) {

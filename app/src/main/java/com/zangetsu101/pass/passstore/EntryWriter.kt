@@ -49,21 +49,8 @@ class EntryWriter
             passwordSource: PasswordSource,
         ) = scope
             .async {
-                val plaintext = source.entry.render(secret, notes)
-                lateinit var rawEntry: RawEntry
-                val commit =
-                    gitSync.commitEdit(entry.path, editCommitMessage(entry.path.removeSuffix(".gpg"), passwordSource)) { root, original ->
-                        if (!source.ciphertextDigest.contentEquals(original.ciphertextDigest())) {
-                            throw EntrySaveError("entry changed on disk · reopen it to edit")
-                        }
-                        val encryption = EntryEncryption(keyStore.publicKeySource())
-                        val ciphertext = encryption.encrypt(root, entry.path, plaintext)
-                        rawEntry = RawEntry(plaintext, ciphertext.ciphertextDigest())
-                        EncryptedEdit(ciphertext, encryption.author())
-                    }
-                pushInBackground(reportFailure = true)
-                scope.launch { refreshIndex() }
-                SavedEntry(DecryptedEntry(parseCredentials(plaintext, entry.username), rawEntry), commit)
+                val message = editCommitMessage(entry.path.removeSuffix(".gpg"), passwordSource)
+                commitEdit(entry, source, message, source.entry.render(secret, notes), "entry changed on disk · reopen it to edit")
             }.await()
 
         internal suspend fun checkInsertPath(path: EntryPath): InsertPathCheck =
@@ -101,17 +88,32 @@ class EntryWriter
             .async {
                 path.error?.let { throw EntrySaveError(it) }
                 if (secret.isEmpty() || secret.any(Char::isWhitespace)) throw EntrySaveError("enter a password")
-                val plaintext = "$secret\n$notes"
-                gitSync.commitInsert(path.filePath, insertCommitMessage(path.value, passwordSource)) { root, original ->
-                    val actualDigest = original?.ciphertextDigest()
-                    if (!expectedDigest.contentEquals(actualDigest)) {
-                        throw EntrySaveError("entry changed on disk · check the path and try again")
-                    }
-                    val encryption = EntryEncryption(keyStore.publicKeySource())
-                    EncryptedEdit(encryption.encrypt(root, path.filePath, plaintext), encryption.author())
-                }
-                pushInBackground(reportFailure = false)
-                refreshIndex()
+                commitInsert(
+                    path,
+                    expectedDigest,
+                    insertCommitMessage(path.value, passwordSource),
+                    "$secret\n$notes",
+                    reportPushFailure = false,
+                )
+            }.await()
+
+        internal suspend fun addOtp(
+            entry: PassEntry,
+            source: EntryEditSource,
+            link: String,
+        ) = scope
+            .async {
+                val message = otpAppendCommitMessage(entry.path.removeSuffix(".gpg"), replace = source.entry.hasOtp)
+                commitEdit(entry, source, message, source.entry.withOtp(link), "entry changed on disk · decrypt it again")
+            }.await()
+
+        internal suspend fun insertOtp(
+            path: EntryPath,
+            link: String,
+        ) = scope
+            .async {
+                path.error?.let { throw EntrySaveError(it) }
+                commitInsert(path, expectedDigest = null, otpInsertCommitMessage(path.value), "$link\n", reportPushFailure = true)
             }.await()
 
         internal suspend fun delete(
@@ -130,6 +132,54 @@ class EntryWriter
                     pushInBackground(reportFailure = false)
                     refreshIndex()
                 }.await()
+        }
+
+        private suspend fun commitEdit(
+            entry: PassEntry,
+            source: EntryEditSource,
+            message: String,
+            plaintext: String,
+            staleMessage: String,
+        ): SavedEntry {
+            lateinit var written: WrittenFile
+            val commit =
+                gitSync.commitEdit(entry.path, message) { root, original ->
+                    if (!source.ciphertextDigest.contentEquals(original.ciphertextDigest())) throw EntrySaveError(staleMessage)
+                    written = encryptFile(root, entry.path, plaintext)
+                    written.edit
+                }
+            pushInBackground(reportFailure = true)
+            scope.launch { refreshIndex() }
+            return SavedEntry(DecryptedEntry(parseCredentials(plaintext, entry.username), written.rawEntry), commit)
+        }
+
+        private suspend fun commitInsert(
+            path: EntryPath,
+            expectedDigest: ByteArray?,
+            message: String,
+            plaintext: String,
+            reportPushFailure: Boolean,
+        ): SavedEntry {
+            lateinit var written: WrittenFile
+            val commit =
+                gitSync.commitInsert(path.filePath, message) { root, original ->
+                    if (!expectedDigest.contentEquals(original?.ciphertextDigest())) throw EntrySaveError(PATH_CHANGED_MESSAGE)
+                    written = encryptFile(root, path.filePath, plaintext)
+                    written.edit
+                }
+            pushInBackground(reportPushFailure)
+            refreshIndex()
+            return SavedEntry(DecryptedEntry(parseCredentials(plaintext, path.name), written.rawEntry), commit)
+        }
+
+        private fun encryptFile(
+            root: File,
+            filePath: String,
+            plaintext: String,
+        ): WrittenFile {
+            val encryption = EntryEncryption(keyStore.publicKeySource())
+            val ciphertext = encryption.encrypt(root, filePath, plaintext)
+            return WrittenFile(EncryptedEdit(ciphertext, encryption.author()), RawEntry(plaintext, ciphertext.ciphertextDigest()))
         }
 
         private fun pushInBackground(reportFailure: Boolean) {
@@ -155,10 +205,17 @@ class EntryWriter
         }
     }
 
+private class WrittenFile(
+    val edit: EncryptedEdit,
+    val rawEntry: RawEntry,
+)
+
 internal class SavedEntry(
     val entry: DecryptedEntry,
     val commit: FileCommitInfo,
 )
+
+internal const val PATH_CHANGED_MESSAGE = "entry changed on disk · check the path and try again"
 
 /** Checks on disk if a new entry can use a path. */
 internal fun interface InsertPathChecker {

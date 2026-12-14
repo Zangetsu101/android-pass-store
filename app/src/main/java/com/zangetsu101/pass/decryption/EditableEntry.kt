@@ -56,13 +56,28 @@ internal class EditableEntry(
                 }
                 if (noteEdits != null) addAll(noteEdits.last())
             }
-        return buildString {
+        return join(result)
+    }
+
+    /** Writes [link] into the entry as `pass otp append` does. */
+    fun withOtp(link: String): String {
+        val index = lines.indexOfFirst { isOtpLine(it.text) }
+        val result =
+            if (index >= 0) {
+                lines.toMutableList().also { it[index] = Line(link, it[index].ending) }
+            } else {
+                lines + Line(link, "")
+            }
+        return join(result)
+    }
+
+    private fun join(result: List<Line>) =
+        buildString {
             result.forEachIndexed { index, line ->
                 append(line.text)
                 append(if (index == result.lastIndex) finalEnding else line.ending.ifEmpty { defaultEnding })
             }
         }
-    }
 
     private fun editNotes(notes: String): List<List<Line>> {
         val updated = if (notes.isEmpty()) emptyList() else notes.lines()

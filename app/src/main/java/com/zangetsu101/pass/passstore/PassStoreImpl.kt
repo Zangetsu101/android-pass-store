@@ -91,7 +91,7 @@ class PassStoreImpl
             return _index.value
                 .filter { entry ->
                     val d = entry.domain?.lowercase() ?: return@filter false
-                    reversed.containsWholeLabels(d)
+                    '.' in d && reversed.containsWholeLabels(d)
                 }.sortedByDescending { it.domain?.length ?: 0 }
         }
 

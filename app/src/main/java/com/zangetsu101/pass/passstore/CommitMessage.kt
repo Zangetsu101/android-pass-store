@@ -21,3 +21,12 @@ internal fun editCommitMessage(
     PasswordSource.Given -> "Edit password for $name using editor."
     PasswordSource.Generated -> "Replace generated password for $name."
 }
+
+/** The message that `pass otp insert` uses. [name] is the entry path without `.gpg`. */
+internal fun otpInsertCommitMessage(name: String) = "Add OTP secret for $name to store."
+
+/** The commit messages that `pass otp append` uses. */
+internal fun otpAppendCommitMessage(
+    name: String,
+    replace: Boolean,
+) = if (replace) "Replace OTP secret for $name." else "Append OTP secret for $name."

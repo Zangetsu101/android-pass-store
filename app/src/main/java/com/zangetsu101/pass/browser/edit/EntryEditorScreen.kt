@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.zangetsu101.pass.browser.detail.EntryDetailViewModel
 import com.zangetsu101.pass.browser.editor.CardNumberField
@@ -126,7 +127,7 @@ internal fun EntryEditorScreen(
                 )
                 if (editor.hasOtp) {
                     Spacer(Modifier.height(16.dp))
-                    OtpKeptRow()
+                    OtpStatusRow(AnnotatedString("otp · kept as-is"))
                 }
             }
             SaveFooter(
@@ -150,9 +151,9 @@ internal fun EntryEditorScreen(
 }
 
 @Composable
-private fun OtpKeptRow() {
+internal fun OtpStatusRow(text: AnnotatedString) {
     Text(
-        "otp · kept as-is",
+        text,
         style = PassType.Caption,
         modifier =
             Modifier

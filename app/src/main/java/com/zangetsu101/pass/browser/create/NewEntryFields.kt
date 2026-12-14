@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.zangetsu101.pass.browser.editor.captionSmall
 import com.zangetsu101.pass.browser.editor.syncedWith
 import com.zangetsu101.pass.passstore.EntryType
+import com.zangetsu101.pass.ui.components.PassTag
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
@@ -179,13 +180,47 @@ internal fun EntryPathField(
     onPick: (PathSuggestion) -> Unit,
     onChange: (String) -> Unit,
 ) {
+    PathField(
+        input = input,
+        status =
+            when {
+                error != null -> PathStatus(error, PathTone.Error)
+                exists -> PathStatus("already exists · saving overwrites it (-f)", PathTone.Warning)
+                suggestions.isEmpty() -> PathStatus(hint)
+                else -> PathStatus(null)
+            },
+        enabled = enabled,
+        suggestions = suggestions,
+        onPick = onPick,
+        onChange = onChange,
+    )
+    if (cardWarning) CardFolderWarning(enabled, onAddCardFolder)
+}
+
+internal enum class PathTone { Normal, Warning, Error }
+
+internal data class PathStatus(
+    val message: String?,
+    val tone: PathTone = PathTone.Normal,
+)
+
+@Composable
+internal fun PathField(
+    input: String,
+    status: PathStatus,
+    enabled: Boolean,
+    suggestions: List<PathSuggestion>,
+    onPick: (PathSuggestion) -> Unit,
+    onChange: (String) -> Unit,
+    tag: String? = null,
+) {
     var typed by remember { mutableStateOf(TextFieldValue(input)) }
     val value = typed.syncedWith(input)
-    val color =
-        when {
-            error != null -> PassColorsDark.Danger
-            exists -> PassColorsDark.Warning
-            else -> PassColorsDark.Border2
+    val borderColor =
+        when (status.tone) {
+            PathTone.Normal -> PassColorsDark.Border2
+            PathTone.Warning -> PassColorsDark.Warning
+            PathTone.Error -> PassColorsDark.Danger
         }
     Text("store path", style = PassType.Label)
     Spacer(Modifier.height(6.dp))
@@ -193,7 +228,7 @@ internal fun EntryPathField(
         Modifier
             .fillMaxWidth()
             .clip(PassShapes.small)
-            .border(1.dp, color, PassShapes.small),
+            .border(1.dp, borderColor, PassShapes.small),
     ) {
         BasicTextField(
             value = value,
@@ -213,38 +248,33 @@ internal fun EntryPathField(
                     .padding(horizontal = 12.dp, vertical = 9.dp)
                     .semantics { contentDescription = "entry path" },
             decorationBox = { field ->
-                Box {
-                    if (input.isEmpty()) {
-                        Text(
-                            "github.com  or  dev/github",
-                            style = PassType.Caption.copy(color = PassColorsDark.TextFaint),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (input.isEmpty()) {
+                            Text(
+                                "github.com  or  dev/github",
+                                style = PassType.Caption.copy(color = PassColorsDark.TextFaint),
+                            )
+                        }
+                        field()
                     }
-                    field()
+                    if (tag != null) PassTag(tag, Modifier.padding(start = 8.dp))
                 }
             },
         )
         if (suggestions.isNotEmpty()) {
-            HorizontalDivider(color = color)
+            HorizontalDivider(color = borderColor)
             PathSuggestions(suggestions, enabled, onPick)
         }
     }
-    val message =
-        when {
-            error != null -> error
-            exists -> "already exists · saving overwrites it (-f)"
-            suggestions.isEmpty() -> hint
-            else -> null
-        }
-    if (message != null) {
+    if (status.message != null) {
         Text(
-            text = message,
+            text = status.message,
             style = PassType.Caption.copy(fontSize = 9.sp),
-            color = if (error != null || exists) color else PassColorsDark.TextDim,
+            color = if (status.tone == PathTone.Normal) PassColorsDark.TextDim else borderColor,
             modifier = Modifier.padding(top = 6.dp),
         )
     }
-    if (cardWarning) CardFolderWarning(enabled, onAddCardFolder)
 }
 
 @Composable

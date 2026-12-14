@@ -140,6 +140,14 @@ class PassStoreImplTest {
         }
 
     @Test
+    fun `resolveByPackage skips a folder that is not a whole site domain`() =
+        runTest {
+            index("otp/github/alice.gpg", "web/hub.com/bob.gpg")
+
+            assertEquals(emptyList<String>(), store.resolveByPackage("com.github.android").map { it.path })
+        }
+
+    @Test
     fun `search ranks every entry by exact match, then prefix, then contains, then edit distance`() =
         runTest {
             index(

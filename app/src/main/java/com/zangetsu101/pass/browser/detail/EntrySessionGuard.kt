@@ -13,18 +13,14 @@ import com.zangetsu101.pass.keymanagement.session.SessionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private const val UNLOCK_MILLIS = 60_000L
-
 /**
- * Keeps the decrypted entry in memory for 60 seconds after each decryption.
- * Reveal, copy and OTP actions never extend the deadline. The deadline uses the time since boot,
- * so the entry locks when the user returns after the device sleeps.
+ * Keeps the decrypted entry in memory until [AutoLock] expires after each decryption.
+ * Reveal, copy and OTP actions never extend the deadline.
  */
 internal class EntrySessionGuard(
     private val scope: CoroutineScope,
@@ -33,8 +29,7 @@ internal class EntrySessionGuard(
     private val state: MutableStateFlow<EntryDetailUiState>,
 ) {
     private var decryptJob: Job? = null
-    private var autoLockJob: Job? = null
-    private var lockDeadline: Long? = null
+    private val autoLock = AutoLock(scope, clock, ::lock)
     private var rawEntry: RawEntry? = null
     private var initialAuthenticationStarted = false
 
@@ -61,7 +56,7 @@ internal class EntrySessionGuard(
     }
 
     fun onLifecycleChanged(resumed: Boolean) {
-        val expired = expired()
+        val expired = autoLock.isExpired
         if (expired) forget()
         state.update { (if (expired) it.locked() else it).copy(resumed = resumed) }
     }
@@ -72,7 +67,7 @@ internal class EntrySessionGuard(
     }
 
     fun lockIfExpired() {
-        if (expired()) lock()
+        if (autoLock.isExpired) lock()
     }
 
     fun decrypted(): UnlockState.Decrypted? {
@@ -107,6 +102,15 @@ internal class EntrySessionGuard(
             }
     }
 
+    fun showSavedFirst(
+        saved: DecryptedEntry,
+        applySave: (EntryDetailUiState) -> EntryDetailUiState,
+    ) {
+        if (initialAuthenticationStarted) return
+        initialAuthenticationStarted = true
+        showSaved(saved, applySave)
+    }
+
     fun showSaved(
         saved: DecryptedEntry,
         applySave: (EntryDetailUiState) -> EntryDetailUiState,
@@ -127,9 +131,8 @@ internal class EntrySessionGuard(
         readOnly: Boolean,
         apply: (EntryDetailUiState) -> EntryDetailUiState,
     ) {
-        autoLockJob?.cancel()
         rawEntry = if (readOnly) null else decrypted.rawEntry
-        lockDeadline = clock.elapsedRealtimeMillis() + UNLOCK_MILLIS
+        autoLock.start()
         state.update {
             apply(
                 it.copy(
@@ -138,22 +141,11 @@ internal class EntrySessionGuard(
                 ),
             )
         }
-        autoLockJob =
-            scope.launch {
-                delay(UNLOCK_MILLIS)
-                lockIfExpired()
-            }
-    }
-
-    private fun expired(): Boolean {
-        val deadline = lockDeadline ?: return false
-        return clock.elapsedRealtimeMillis() >= deadline
     }
 
     private fun forget() {
         decryptJob?.cancel()
-        autoLockJob?.cancel()
-        lockDeadline = null
+        autoLock.stop()
         rawEntry = null
     }
 }

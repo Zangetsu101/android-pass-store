@@ -74,13 +74,13 @@ internal class NewEntryViewModel
                     draft =
                         NewEntryDraft(initialPath, PasswordDraft.generate(random), policy = policy)
                             .updatePath(EntryPath(savedPathInput.value)),
-                    options = pathOptions(passStore.index.value, passStore.folders.value),
+                    options = entryPathOptions(passStore.index.value, passStore.folders.value),
                 ),
             )
         val state: StateFlow<NewEntryUiState> = mutableState.asStateFlow()
 
         init {
-            combine(passStore.index, passStore.folders, ::pathOptions)
+            combine(passStore.index, passStore.folders, ::entryPathOptions)
                 .onEach { options -> mutableState.update { it.copy(options = options) } }
                 .launchIn(viewModelScope)
             pathChecks(passStore)
@@ -193,11 +193,6 @@ internal class NewEntryViewModel
             }
         }
     }
-
-private fun pathOptions(
-    entries: List<PassEntry>,
-    folders: Set<String>,
-) = EntryPathOptions(entries.map { it.path.removeSuffix(".gpg") }, folders)
 
 internal data class NewEntryUiState(
     val pathInput: String,

@@ -24,6 +24,13 @@ internal data class PassCommand private constructor(
             force: Boolean,
         ) = PassCommand(listOfNotNull(CommandPart("pass insert"), highlight("-m", multiline), highlight("-f", force), CommandPart(path)))
 
+        fun otpInsert(path: String) = PassCommand(listOf(CommandPart("pass otp insert"), CommandPart(path)))
+
+        fun otpAppend(
+            path: String,
+            force: Boolean,
+        ) = PassCommand(listOfNotNull(CommandPart("pass otp append"), highlight("-f", force), CommandPart(path)))
+
         fun generate(
             path: String,
             settings: GeneratorSettings,

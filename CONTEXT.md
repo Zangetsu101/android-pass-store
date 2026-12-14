@@ -51,7 +51,9 @@ _Avoid_: background check, throttle
 
 **OTP-only Entry**: A pass entry with an **OTP Line** and no first-line password. It may also contain notes.
 
-**OTP Line**: A line starting with `otpauth://` after leading spaces and tabs are removed. The first OTP Line wins; every OTP Line is excluded from passwords and notes, including invalid and unsupported lines. TOTP codes are read-only; HOTP and OTP on External Credential Surfaces are deferred.
+**OTP Line**: A line starting with `otpauth://` after leading spaces and tabs are removed. The first OTP Line wins; every OTP Line is excluded from passwords and notes, including invalid and unsupported lines. The entry editor keeps OTP Lines as they are. Only an **OTP Link** can add an OTP Line or replace the first one, as `pass otp append` does. HOTP and OTP on External Credential Surfaces are deferred.
+
+**OTP Link**: An `otpauth://` link that another app opens with pass, for example from a QR code in the camera app. The add otp screen saves its OTP Line to an existing entry or to a new OTP-only Entry. The link label gives the issuer and the account, which the otp card shows above the code.
 
 ## Entry Path Convention
 
@@ -91,6 +93,8 @@ finance/cards/my-card.gpg             → domain=null         username=my-card
 | Login entry, `domain=null` | Skipped by domain and package matching. Reachable through search, the entry browser, or Autofill History |
 
 The `domain` field is expected to be a DNS domain name for login entries. Non-DNS parent directories (e.g. `personal/`, `work/`) must not be the immediate parent of a login entry or they will be treated as the domain.
+
+Package name matching uses only a `domain` that has a dot. For example, `github.com/alice.gpg` matches the app `com.github.android`, but `github/alice.gpg` matches no app. The add otp screen depends on this rule. Its default path for a new **OTP-only Entry** is `otp/<issuer>/<account>`. It changes the dots in the issuer to `-`, so autofill does not offer the entry. An OTP-only Entry that the user saves under a DNS folder, such as `github.com/`, still matches.
 
 ## Git Sync
 

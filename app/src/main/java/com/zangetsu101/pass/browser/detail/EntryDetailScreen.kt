@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -65,6 +66,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zangetsu101.pass.browser.edit.EntryEditorScreen
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
+import com.zangetsu101.pass.browser.platform.OnResumedChanged
 import com.zangetsu101.pass.decryption.NoteField
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.PassEntry
@@ -95,7 +97,6 @@ internal fun EntryDetailScreen(
     val activity = LocalActivity.current as FragmentActivity
     val unlocker = LocalEntryUnlocker.current
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
         if (!deleting) {
@@ -104,20 +105,9 @@ internal fun EntryDetailScreen(
         }
     }
 
-    DisposableEffect(viewModel, lifecycleOwner, activity) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> viewModel.onLifecycleChanged(resumed = true)
-                    Lifecycle.Event.ON_PAUSE -> viewModel.onLifecycleChanged(resumed = false)
-                    else -> Unit
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations)
-        }
+    OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
+    DisposableEffect(viewModel, activity) {
+        onDispose { viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations) }
     }
 
     if (state.deletion == EntryDeletion.Deleted) {
@@ -184,11 +174,30 @@ internal fun EntryDetailScreen(
                     when (val unlock = unlockState) {
                         is UnlockState.Idle,
                         is UnlockState.Decrypting,
-                        -> SecretSkeleton(state.entry.type.secretLabel)
+                        -> {
+                            SecretSkeleton(state.entry.type.secretLabel)
+                        }
 
-                        is UnlockState.Decrypted -> DecryptedContent(unlock, state.entry, state.clipboardTimeoutSeconds, viewModel)
+                        is UnlockState.Decrypted -> {
+                            DecryptedContent(
+                                unlock = unlock,
+                                entry = state.entry,
+                                clipboardTimeoutSeconds = state.clipboardTimeoutSeconds,
+                                actions =
+                                    DecryptedActions(
+                                        onCopySecret = viewModel::copySecret,
+                                        onToggleReveal = viewModel::toggleReveal,
+                                        onToggleFieldReveal = viewModel::toggleFieldReveal,
+                                        onCopyField = viewModel::copyField,
+                                    ),
+                            ) { otp ->
+                                OtpCard(otp, unlock.copied == Copied.OtpCode, state.clipboardTimeoutSeconds, viewModel::copyOtp)
+                            }
+                        }
 
-                        is UnlockState.Failed -> ErrorMessage(unlock.message)
+                        is UnlockState.Failed -> {
+                            ErrorMessage(unlock.message)
+                        }
                     }
 
                     if (unlockState !is UnlockState.Decrypted && unlockState !is UnlockState.Failed) {
@@ -288,12 +297,20 @@ private fun EntryTopBar(
     }
 }
 
+internal class DecryptedActions(
+    val onCopySecret: () -> Unit,
+    val onToggleReveal: () -> Unit,
+    val onToggleFieldReveal: (Int) -> Unit,
+    val onCopyField: (Int) -> Unit,
+)
+
 @Composable
-private fun DecryptedContent(
+internal fun DecryptedContent(
     unlock: UnlockState.Decrypted,
     entry: PassEntry,
     clipboardTimeoutSeconds: Int,
-    viewModel: EntryDetailViewModel,
+    actions: DecryptedActions,
+    otpContent: @Composable (Otp) -> Unit,
 ) {
     if (unlock.credentials.secret.isNotEmpty()) {
         val secret = String(unlock.credentials.secret)
@@ -301,8 +318,8 @@ private fun DecryptedContent(
             label = entry.type.secretLabel,
             text = if (entry.isCard && isCardDigits(secret)) groupCardNumber(secret) else secret,
             unlock = unlock,
-            onCopy = viewModel::copySecret,
-            onToggleReveal = viewModel::toggleReveal,
+            onCopy = actions.onCopySecret,
+            onToggleReveal = actions.onToggleReveal,
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -312,7 +329,7 @@ private fun DecryptedContent(
         Spacer(Modifier.height(20.dp))
     }
     unlock.credentials.otp?.let { otp ->
-        OtpCard(otp, unlock.copied == Copied.OtpCode, clipboardTimeoutSeconds, viewModel::copyOtp)
+        otpContent(otp)
         Spacer(Modifier.height(20.dp))
     }
     val notes = unlock.notes
@@ -326,8 +343,8 @@ private fun DecryptedContent(
             fields = notes.fields,
             revealed = unlock.revealedFields,
             copied = (unlock.copied as? Copied.Field)?.index,
-            onToggleReveal = viewModel::toggleFieldReveal,
-            onCopy = viewModel::copyField,
+            onToggleReveal = actions.onToggleFieldReveal,
+            onCopy = actions.onCopyField,
         )
         if (otherLines.isNotEmpty()) Spacer(Modifier.height(20.dp))
     }
@@ -423,11 +440,12 @@ private fun FieldRow(
 }
 
 @Composable
-private fun OtpCard(
+internal fun OtpCard(
     otp: Otp,
     copied: Boolean,
     clipboardTimeoutSeconds: Int,
     onCopy: () -> Unit,
+    label: String = "otp",
 ) {
     var now by remember(otp) { mutableLongStateOf(System.currentTimeMillis() / 1000) }
     LaunchedEffect(otp) {
@@ -438,7 +456,7 @@ private fun OtpCard(
             }
         }
     }
-    Text("otp", style = PassType.Label)
+    Text(label, style = PassType.Label)
     Spacer(Modifier.height(6.dp))
     Row(
         modifier =
@@ -462,6 +480,15 @@ private fun OtpCard(
                 val color = if (left <= 5) PassColorsDark.Warning else PassColorsDark.Accent
                 val code = otp.code(now)
                 Column(Modifier.weight(1f)) {
+                    otp.label.name?.let { name ->
+                        Text(
+                            name,
+                            style = PassType.Caption.copy(color = PassColorsDark.TextDim),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
                     Text(
                         code.chunked((code.length + 1) / 2).joinToString(" "),
                         style = PassType.Title.copy(fontSize = 26.sp, letterSpacing = 0.08.em, color = color),
@@ -618,7 +645,7 @@ private fun MetadataCard(
 }
 
 @Composable
-private fun ErrorMessage(message: String) {
+internal fun ErrorMessage(message: String) {
     Text("error: $message", color = PassColorsDark.Danger, style = PassType.Body)
 }
 
@@ -640,7 +667,7 @@ private fun MetaRow(
 }
 
 @Composable
-private fun SecretSkeleton(label: String) {
+internal fun SecretSkeleton(label: String) {
     val bodyHeight = with(LocalDensity.current) { PassType.Body.fontSize.toDp() }
     Text(label, style = PassType.Label)
     Spacer(Modifier.height(6.dp))
@@ -662,7 +689,7 @@ private fun SecretSkeleton(label: String) {
 }
 
 @Composable
-private fun NotesSkeleton() {
+internal fun NotesSkeleton() {
     val bodyHeight = with(LocalDensity.current) { PassType.Body.fontSize.toDp() }
     Text("notes", style = PassType.Label)
     Spacer(Modifier.height(6.dp))

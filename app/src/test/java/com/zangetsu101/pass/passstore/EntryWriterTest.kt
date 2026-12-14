@@ -4,6 +4,7 @@ package com.zangetsu101.pass.passstore
 import com.zangetsu101.pass.decryption.EditableEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
 import com.zangetsu101.pass.decryption.ciphertextDigest
+import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.testing.TestPassStore
 import com.zangetsu101.pass.testing.testPassStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -112,7 +113,97 @@ class EntryWriterTest {
             )
         }
 
+    @Test
+    fun `an added otp line keeps the entry, uses the pass-otp message and reports a failed push`() =
+        writerTest {
+            val (saved, message) = addOtpTo("pw\nusername: alice\n")
+
+            assertEquals("Append OTP secret for web/github.com/alice.", message)
+            assertEquals("pw\nusername: alice\n$URI\n", store.read(ALICE))
+            assertEquals("GitLab · alice", (saved.entry.credentials.otp as Otp.Totp).label.name)
+            assertEquals(1, pushFailures.size)
+        }
+
+    @Test
+    fun `an otp line that replaces an old one uses the replace message`() =
+        writerTest {
+            val (_, message) = addOtpTo("pw\notpauth://totp/old?secret=MY\n")
+
+            assertEquals("Replace OTP secret for web/github.com/alice.", message)
+            assertEquals("pw\n$URI\n", store.read(ALICE))
+        }
+
+    @Test
+    fun `an otp line for an entry that changed on disk is not saved`() =
+        writerTest {
+            val entry = store.write(ALICE, "pw\n")
+            val source = EntryEditSource(EditableEntry("pw\n"), entry.encryptedFile.readBytes().ciphertextDigest())
+            store.write(ALICE, "new pw\n")
+
+            val failure = runCatching { store.writer.addOtp(entry, source, URI) }
+
+            assertEquals("entry changed on disk · decrypt it again", failure.exceptionOrNull()?.message)
+            assertEquals("new pw\n", store.read(ALICE))
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    @Test
+    fun `an OTP-only Entry holds only the otp line and reports a failed push`() =
+        writerTest {
+            store.git.pushAnswer = { throw IOException("read-only remote") }
+
+            val saved = store.writer.insertOtp(EntryPath("otp/gitlab/alice"), URI)
+            advanceUntilIdle()
+
+            assertEquals(listOf("Add OTP secret for otp/gitlab/alice to store."), store.git.messages)
+            assertEquals("$URI\n", store.read("otp/gitlab/alice.gpg"))
+            assertEquals(
+                listOf("otp/gitlab/alice.gpg"),
+                store.passStore.index.value
+                    .map { it.path },
+            )
+            assertEquals("alice", saved.entry.credentials.username)
+            assertEquals("GitLab · alice", (saved.entry.credentials.otp as Otp.Totp).label.name)
+            assertEquals(1, pushFailures.size)
+        }
+
+    @Test
+    fun `an OTP-only Entry needs a valid path`() =
+        writerTest {
+            val failure = runCatching { store.writer.insertOtp(EntryPath("otp//alice"), URI) }
+
+            assertEquals("path has an empty segment", failure.exceptionOrNull()?.message)
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    @Test
+    fun `an OTP-only Entry cannot overwrite a file that appeared on disk`() =
+        writerTest {
+            store.write("otp/gitlab/alice.gpg", "pw\n")
+
+            val failure = runCatching { store.writer.insertOtp(EntryPath("otp/gitlab/alice"), URI) }
+
+            assertEquals("entry changed on disk · check the path and try again", failure.exceptionOrNull()?.message)
+            assertEquals("pw\n", store.read("otp/gitlab/alice.gpg"))
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    private suspend fun TestScope.addOtpTo(plaintext: String): Pair<SavedEntry, String> {
+        val entry = store.write(ALICE, plaintext)
+        store.git.pushAnswer = { throw IOException("read-only remote") }
+
+        val saved =
+            store.writer.addOtp(
+                entry,
+                EntryEditSource(EditableEntry(plaintext), entry.encryptedFile.readBytes().ciphertextDigest()),
+                URI,
+            )
+        advanceUntilIdle()
+        return saved to store.git.messages.single()
+    }
+
     private companion object {
         const val ALICE = "web/github.com/alice.gpg"
+        const val URI = "otpauth://totp/GitLab:alice?secret=JBSWY3DPEHPK3PXP&issuer=GitLab"
     }
 }
