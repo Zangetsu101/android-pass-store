@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,18 +30,12 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.zangetsu101.pass.browser.create.EntryPathOptions
 import com.zangetsu101.pass.browser.create.PathField
-import com.zangetsu101.pass.browser.create.PathStatus
-import com.zangetsu101.pass.browser.create.PathSuggestion
-import com.zangetsu101.pass.browser.create.PathTone
 import com.zangetsu101.pass.browser.detail.DecryptedActions
 import com.zangetsu101.pass.browser.detail.DecryptedContent
 import com.zangetsu101.pass.browser.detail.ErrorMessage
 import com.zangetsu101.pass.browser.detail.NotesSkeleton
+import com.zangetsu101.pass.browser.detail.OnResumedChanged
 import com.zangetsu101.pass.browser.detail.OtpCard
 import com.zangetsu101.pass.browser.detail.SecretSkeleton
 import com.zangetsu101.pass.browser.edit.OtpStatusRow
@@ -50,7 +43,6 @@ import com.zangetsu101.pass.browser.editor.EditorTopBar
 import com.zangetsu101.pass.browser.editor.SaveFooter
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.otp.OtpLabel
-import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.ui.components.PassPrimaryButton
 import com.zangetsu101.pass.ui.components.PassScaffold
@@ -67,20 +59,8 @@ internal fun AddOtpForm(
 ) {
     val unlocker = LocalEntryUnlocker.current
     val clipboardTimeoutSeconds by viewModel.clipboardTimeoutSeconds.collectAsState()
-    val lifecycleOwner = LocalLifecycleOwner.current
     BackHandler(enabled = !form.saving, onBack = onClose)
-    DisposableEffect(viewModel, lifecycleOwner) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> viewModel.onLifecycleChanged(resumed = true)
-                    Lifecycle.Event.ON_PAUSE -> viewModel.onLifecycleChanged(resumed = false)
-                    else -> Unit
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
     val unlock = form.shownUnlock
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
@@ -151,44 +131,18 @@ private fun TargetPathField(
     viewModel: AddOtpViewModel,
     form: AddOtpUiState.Form,
 ) {
-    val entries by viewModel.entries.collectAsState()
-    val folders by viewModel.folders.collectAsState()
-    val options =
-        remember(entries, folders) { EntryPathOptions(entries.filterNot { it.isCard }.map { it.path.removeSuffix(".gpg") }, folders) }
-    val suggestions = remember(options, form.path, form.otherMatches, form.target) { targetSuggestions(form, options) }
-    val target = form.target
+    val options by viewModel.pathOptions.collectAsState()
+    val field = remember(options, form.path, form.otherMatches, form.target) { targetPathField(form, options) }
     PathField(
         input = form.path,
-        status =
-            when {
-                target is OtpTarget.Invalid -> PathStatus(target.message, PathTone.Error)
-                suggestions.isNotEmpty() -> PathStatus(null)
-                target is OtpTarget.Existing -> PathStatus("adds the otp to this entry")
-                target == OtpTarget.New -> PathStatus("new otp-only entry")
-                else -> PathStatus(null)
-            },
+        status = field.status,
         enabled = !form.saving,
-        suggestions = suggestions,
+        suggestions = field.suggestions,
         onPick = { viewModel.updatePath(if (it.folder) "${it.path}/" else it.path) },
         onChange = viewModel::updatePath,
-        tag =
-            when (target) {
-                is OtpTarget.Existing -> "exists"
-                OtpTarget.New -> "new"
-                else -> null
-            },
+        tag = field.tag,
     )
 }
-
-private fun targetSuggestions(
-    form: AddOtpUiState.Form,
-    options: EntryPathOptions,
-): List<PathSuggestion> =
-    when {
-        form.otherMatches.isNotEmpty() -> form.otherMatches.map { PathSuggestion(it, folder = false, match = 0 until 0) }
-        form.target is OtpTarget.Existing -> emptyList()
-        else -> options.suggestions(EntryPath(form.path))
-    }
 
 @Composable
 private fun ReplacedOtpRow(old: OtpLabel) {

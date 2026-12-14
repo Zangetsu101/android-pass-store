@@ -2,6 +2,7 @@
 package com.zangetsu101.pass.browser.create
 
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.PassEntry
 
 internal class EntryPathOptions(
     private val paths: List<String>,
@@ -57,3 +58,9 @@ internal data class PathSuggestion(
     val folder: Boolean,
     val match: IntRange,
 )
+
+/** The path options of [entries], as paths without `.gpg`. */
+internal fun entryPathOptions(
+    entries: Iterable<PassEntry>,
+    folders: Set<String>,
+) = EntryPathOptions(entries.map { it.path.removeSuffix(".gpg") }, folders)

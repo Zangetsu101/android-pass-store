@@ -112,9 +112,8 @@ internal fun SavedEntryDetailRoute(
     val viewModel =
         hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
             key = viewModelKey,
-            creationCallback = { factory -> factory.create(entry) },
+            creationCallback = { factory -> factory.create(entry).apply { if (showSaved) showSavedEntry(saved) } },
         )
-    if (showSaved) remember(viewModel) { viewModel.showSavedEntry(saved) }
     EntryDetailScreen(
         viewModel = viewModel,
         onBack = onBack,

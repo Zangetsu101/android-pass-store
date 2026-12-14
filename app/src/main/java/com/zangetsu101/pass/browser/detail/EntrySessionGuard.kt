@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the decrypted entry in memory for 60 seconds after each decryption.
+ * Keeps the decrypted entry in memory until [AutoLock] expires after each decryption.
  * Reveal, copy and OTP actions never extend the deadline.
  */
 internal class EntrySessionGuard(

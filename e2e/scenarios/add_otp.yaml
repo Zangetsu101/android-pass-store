@@ -30,8 +30,9 @@ appId: com.zangetsu101.pass
 
 - tapOn: "save entry"
 # The saved entry opens. The session may need the passphrase first.
+# Only entry detail shows the metadata card, so the waits below fail if the form stays open.
 - extendedWaitUntil:
-    visible: "start session|Example Corp · e2e-otp"
+    visible: "start session|metadata"
     timeout: 30000
 - runFlow:
     when:
@@ -41,11 +42,45 @@ appId: com.zangetsu101.pass
       - inputText: "testpass"
       - pressKey: Enter
 - extendedWaitUntil:
-    visible: "Example Corp · e2e-otp"
+    visible: "metadata"
     timeout: 60000
-- assertVisible: "totp · 6 digits · 30s"
+- assertVisible: "Example Corp · e2e-otp"
+- assertVisible: "otp/example-corp/e2e-otp\\.gpg"
+- assertNotVisible: "new otp"
 - takeScreenshot: "add-otp-saved"
 
 # Back closes the flow and leaves the app.
 - back
-- assertNotVisible: "Example Corp · e2e-otp"
+- assertNotVisible: "metadata"
+
+# A link that matches an entry adds the otp line to it after a decrypt.
+- openLink: "otpauth://totp/GitHub:alex.dev?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
+- extendedWaitUntil:
+    visible: "new otp"
+    timeout: 10000
+- assertVisible: "dev/github\\.com/alex\\.dev"
+- assertVisible: "adds the otp to this entry"
+- tapOn: "decrypt"
+- tapOn:
+    text: "Allow"
+    optional: true
+- runFlow:
+    when:
+      visible: "start session"
+    commands:
+      - tapOn: "enter passphrase"
+      - inputText: "testpass"
+      - pressKey: Enter
+- extendedWaitUntil:
+    visible: "\\+ 1 otp line"
+    timeout: 60000
+- takeScreenshot: "add-otp-append-form"
+- tapOn: "save entry"
+# The entry has a password and notes, so its metadata card can be below the screen.
+- scrollUntilVisible:
+    element: "metadata"
+    direction: DOWN
+    timeout: 60000
+- assertVisible: "dev/github\\.com/alex\\.dev\\.gpg"
+- assertNotVisible: "new otp"
+- takeScreenshot: "add-otp-append-saved"

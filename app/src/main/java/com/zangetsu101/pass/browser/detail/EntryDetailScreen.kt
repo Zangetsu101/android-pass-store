@@ -45,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,7 +97,6 @@ internal fun EntryDetailScreen(
     val activity = LocalActivity.current as FragmentActivity
     val unlocker = LocalEntryUnlocker.current
 
-    val lifecycleOwner = LocalLifecycleOwner.current
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
         if (!deleting) {
@@ -105,20 +105,9 @@ internal fun EntryDetailScreen(
         }
     }
 
-    DisposableEffect(viewModel, lifecycleOwner, activity) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> viewModel.onLifecycleChanged(resumed = true)
-                    Lifecycle.Event.ON_PAUSE -> viewModel.onLifecycleChanged(resumed = false)
-                    else -> Unit
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations)
-        }
+    OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
+    DisposableEffect(viewModel, activity) {
+        onDispose { viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations) }
     }
 
     if (state.deletion == EntryDeletion.Deleted) {
@@ -732,4 +721,26 @@ private fun ShimmerBlock(
                 .height(height)
                 .background(PassColorsDark.Raised, PassShapes.extraSmall),
     )
+}
+
+/** Calls [onChange] with true at each resume and with false at each pause of the screen. */
+@Composable
+internal fun OnResumedChanged(
+    key: Any,
+    onChange: (resumed: Boolean) -> Unit,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnChange by rememberUpdatedState(onChange)
+    DisposableEffect(key, lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> currentOnChange(true)
+                    Lifecycle.Event.ON_PAUSE -> currentOnChange(false)
+                    else -> Unit
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 }

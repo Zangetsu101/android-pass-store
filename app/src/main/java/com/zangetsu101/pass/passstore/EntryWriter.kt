@@ -109,11 +109,10 @@ class EntryWriter
         ) = scope
             .async {
                 path.error?.let { throw EntrySaveError(it) }
-                val plaintext = "$link\n"
-                val (commit, rawEntry) = commitInsert(path, expectedDigest = null, otpInsertCommitMessage(path.value), plaintext)
+                val saved = commitInsert(path, expectedDigest = null, otpInsertCommitMessage(path.value), "$link\n")
                 pushInBackground(reportFailure = true)
                 refreshIndex()
-                SavedEntry(DecryptedEntry(parseCredentials(plaintext, path.name), rawEntry), commit)
+                saved
             }.await()
 
         internal suspend fun delete(
@@ -158,14 +157,15 @@ class EntryWriter
             expectedDigest: ByteArray?,
             message: String,
             plaintext: String,
-        ): Pair<FileCommitInfo, RawEntry?> {
-            var written: WrittenFile? = null
+        ): SavedEntry {
+            lateinit var written: WrittenFile
             val commit =
                 gitSync.commitInsert(path.filePath, message) { root, original ->
                     if (!expectedDigest.contentEquals(original?.ciphertextDigest())) throw EntrySaveError(PATH_CHANGED_MESSAGE)
-                    encryptFile(root, path.filePath, plaintext).also { written = it }.edit
+                    written = encryptFile(root, path.filePath, plaintext)
+                    written.edit
                 }
-            return commit to written?.rawEntry
+            return SavedEntry(DecryptedEntry(parseCredentials(plaintext, path.name), written.rawEntry), commit)
         }
 
         private fun encryptFile(

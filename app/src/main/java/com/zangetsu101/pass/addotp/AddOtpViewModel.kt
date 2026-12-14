@@ -4,6 +4,8 @@ package com.zangetsu101.pass.addotp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zangetsu101.pass.browser.create.EntryPathOptions
+import com.zangetsu101.pass.browser.create.entryPathOptions
 import com.zangetsu101.pass.browser.detail.AutoLock
 import com.zangetsu101.pass.browser.detail.Copied
 import com.zangetsu101.pass.browser.detail.UnlockState
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -73,7 +76,7 @@ internal sealed interface AddOtpUiState {
         val saving: Boolean = false,
         val error: String? = null,
     ) : AddOtpUiState {
-        private val decrypted get() = unlock as? TargetUnlock.Decrypted
+        val decrypted get() = unlock as? TargetUnlock.Decrypted
 
         /** Hides a decrypted entry while the screen is paused, so the recents screenshot shows no secret. */
         val shownUnlock: TargetUnlock get() = if (decrypted != null && !resumed) TargetUnlock.Locked else unlock
@@ -171,8 +174,9 @@ internal class AddOtpViewModel
 
         private val _state = MutableStateFlow<AddOtpUiState>(AddOtpUiState.Loading)
         val state: StateFlow<AddOtpUiState> = _state.asStateFlow()
-        val entries = passStore.index
-        val folders = passStore.folders
+        val pathOptions =
+            combine(passStore.index, passStore.folders) { entries, folders -> entryPathOptions(entries.filterNot { it.isCard }, folders) }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, EntryPathOptions(emptyList(), emptySet()))
         val clipboardTimeoutSeconds = preferences.clipboardTimeoutSeconds.stateIn(viewModelScope, SharingStarted.Eagerly, 45)
 
         private var matches = emptyList<String>()
@@ -359,16 +363,17 @@ internal class AddOtpViewModel
 
         fun copySecret() {
             lockIfExpired()
-            val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
+            val form = form() ?: return
+            val view = form.decrypted?.view ?: return
             if (view.credentials.secret.isEmpty()) return
-            val target = form()?.target as? OtpTarget.Existing ?: return
+            val target = form.target as? OtpTarget.Existing ?: return
             copy(target.entry.type.secretLabel, String(view.credentials.secret))
             updateDecrypted { it.copy(copied = Copied.Secret) }
         }
 
         fun copyField(index: Int) {
             lockIfExpired()
-            val view = (form()?.unlock as? TargetUnlock.Decrypted)?.view ?: return
+            val view = form()?.decrypted?.view ?: return
             val field = view.notes.fields.getOrNull(index) ?: return
             copy(field.key, field.value)
             updateDecrypted { it.copy(copied = Copied.Field(index)) }
@@ -386,7 +391,7 @@ internal class AddOtpViewModel
         private fun updateDecrypted(update: (UnlockState.Decrypted) -> UnlockState.Decrypted) {
             lockIfExpired()
             updateForm { form ->
-                val unlock = form.unlock as? TargetUnlock.Decrypted ?: return@updateForm form
+                val unlock = form.decrypted ?: return@updateForm form
                 form.copy(unlock = unlock.copy(view = update(unlock.view)))
             }
         }

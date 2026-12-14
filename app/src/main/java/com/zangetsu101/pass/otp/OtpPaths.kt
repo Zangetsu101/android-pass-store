@@ -23,7 +23,7 @@ internal fun otpTargetMatches(
 }
 
 internal fun defaultOtpPath(label: OtpLabel): String {
-    val folder = label.issuer?.let(::slug)?.let(::notASiteDomain)
+    val folder = label.issuer?.let(::slug)?.let(::withoutDomainDots)
     val parts = listOfNotNull(folder, label.account?.let(::segment)).filter { it.isNotEmpty() }
     return if (parts.isEmpty()) "" else (listOf("otp") + parts).joinToString("/")
 }
@@ -35,6 +35,6 @@ private fun slug(text: String) =
         .replace(Regex("[^a-z0-9.@_-]+"), "-")
         .trim('-')
 
-private fun notASiteDomain(slug: String) = slug.replace('.', '-')
+private fun withoutDomainDots(slug: String) = slug.replace('.', '-')
 
 private fun segment(text: String) = text.trim().replace(Regex("""[/\\:*?"<>|\p{Cntrl}]"""), "-")

@@ -20,7 +20,6 @@ import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.ui.theme.PassTheme
 
-/** The root of an activity that shows entries. It decrypts with [activity] and shows a snackbar for each failed push. */
 @Composable
 internal fun EntryScreenHost(
     activity: FragmentActivity,

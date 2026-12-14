@@ -117,7 +117,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `note_fields` | Add `username:` and `pin:` lines with the chips, then open the entry, check its `details` rows and the blurred `pin`, and copy the username |
 | `new_card` | Add a card outside `cards/`, fix the path with `add cards/`, add `cvv:` and `expiry:` lines, then open the entry and check the card view |
 | `delete_entry` | Cancel a delete, then confirm it. Check that Home removes the entry and shows the unpushed commit. |
-| `add_otp` | Open an `hotp` link and check its error, then open a `totp` link, save it as a new OTP-only Entry, and check the otp card of the saved entry |
+| `add_otp` | Open an `hotp` link and check its error. Save a `totp` link as a new OTP-only Entry, then add a second link to `alex.dev` after a decrypt, and check entry detail after each save |
 
 Every scenario starts with fresh onboarding; suite order does not matter. Add future
 scenarios to `scenarios/` and call `shared/setup_store.yaml` with `KEY_FILE` and

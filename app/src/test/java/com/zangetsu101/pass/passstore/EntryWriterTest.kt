@@ -157,9 +157,23 @@ class EntryWriterTest {
 
             assertEquals(listOf("Add OTP secret for otp/gitlab/alice to store."), store.git.messages)
             assertEquals("$URI\n", store.read("otp/gitlab/alice.gpg"))
+            assertEquals(
+                listOf("otp/gitlab/alice.gpg"),
+                store.passStore.index.value
+                    .map { it.path },
+            )
             assertEquals("alice", saved.entry.credentials.username)
             assertEquals("GitLab · alice", (saved.entry.credentials.otp as Otp.Totp).label.name)
             assertEquals(1, pushFailures.size)
+        }
+
+    @Test
+    fun `an OTP-only Entry needs a valid path`() =
+        writerTest {
+            val failure = runCatching { store.writer.insertOtp(EntryPath("otp//alice"), URI) }
+
+            assertEquals("path has an empty segment", failure.exceptionOrNull()?.message)
+            assertEquals(emptyList<String>(), store.git.messages)
         }
 
     @Test
