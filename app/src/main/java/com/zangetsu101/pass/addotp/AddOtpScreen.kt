@@ -35,13 +35,13 @@ import com.zangetsu101.pass.browser.detail.DecryptedActions
 import com.zangetsu101.pass.browser.detail.DecryptedContent
 import com.zangetsu101.pass.browser.detail.ErrorMessage
 import com.zangetsu101.pass.browser.detail.NotesSkeleton
-import com.zangetsu101.pass.browser.detail.OnResumedChanged
 import com.zangetsu101.pass.browser.detail.OtpCard
 import com.zangetsu101.pass.browser.detail.SecretSkeleton
 import com.zangetsu101.pass.browser.edit.OtpStatusRow
 import com.zangetsu101.pass.browser.editor.EditorTopBar
 import com.zangetsu101.pass.browser.editor.SaveFooter
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
+import com.zangetsu101.pass.browser.platform.OnResumedChanged
 import com.zangetsu101.pass.otp.OtpLabel
 import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.ui.components.PassPrimaryButton
@@ -62,6 +62,7 @@ internal fun AddOtpForm(
     BackHandler(enabled = !form.saving, onBack = onClose)
     OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
     val unlock = form.shownUnlock
+    val existing = form.target as? OtpTarget.Existing
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -73,14 +74,13 @@ internal fun AddOtpForm(
                 OtpCard(form.otp, form.codeCopied, clipboardTimeoutSeconds, viewModel::copyCode, label = "new otp")
                 Spacer(Modifier.height(20.dp))
                 TargetPathField(viewModel, form)
-                val target = form.target
-                if (target is OtpTarget.Existing) {
+                if (existing != null) {
                     Spacer(Modifier.height(20.dp))
                     when (unlock) {
                         is TargetUnlock.Decrypted -> {
                             DecryptedContent(
                                 unlock = unlock.view,
-                                entry = target.entry,
+                                entry = existing.entry,
                                 clipboardTimeoutSeconds = clipboardTimeoutSeconds,
                                 actions =
                                     DecryptedActions(
@@ -97,14 +97,14 @@ internal fun AddOtpForm(
                         }
 
                         else -> {
-                            SecretSkeleton(target.entry.type.secretLabel)
+                            SecretSkeleton(existing.entry.type.secretLabel)
                             Spacer(Modifier.height(20.dp))
                             NotesSkeleton()
                         }
                     }
                 }
             }
-            if (form.target is OtpTarget.Existing && unlock !is TargetUnlock.Decrypted) {
+            if (existing != null && unlock !is TargetUnlock.Decrypted) {
                 PassPrimaryButton(
                     onClick = { viewModel.decrypt(unlocker) },
                     label = "decrypt",

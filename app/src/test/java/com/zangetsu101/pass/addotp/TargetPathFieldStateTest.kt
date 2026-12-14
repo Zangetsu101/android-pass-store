@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.io.File
 
-class TargetPathFieldTest {
+class TargetPathFieldStateTest {
     private val otp = parseOtp("otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP") as Otp.Totp
     private val github = PassEntry("dev/github.com/alice.gpg", "github.com", "alice", File("dev/github.com/alice.gpg"))
     private val options = EntryPathOptions(listOf("dev/github.com/alice", "dev/github.com/alice-work"), setOf("dev", "dev/github.com"))
@@ -22,7 +22,7 @@ class TargetPathFieldTest {
         otherMatches: List<String> = emptyList(),
     ) = targetPathField(AddOtpUiState.Form(otp, path, target, otherMatches), options)
 
-    private val TargetPathField.summary get() = Triple(status, tag, suggestions.map { it.path })
+    private val TargetPathFieldState.summary get() = Triple(status, tag, suggestions.map { it.path })
 
     @Test
     fun `an entry gets the exists tag, and its other matches replace the hint`() {

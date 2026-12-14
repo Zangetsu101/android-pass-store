@@ -59,7 +59,6 @@ internal data class PathSuggestion(
     val match: IntRange,
 )
 
-/** The path options of [entries], as paths without `.gpg`. */
 internal fun entryPathOptions(
     entries: Iterable<PassEntry>,
     folders: Set<String>,

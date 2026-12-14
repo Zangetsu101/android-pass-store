@@ -101,8 +101,7 @@ fun EntryDetailRoute(
 @Composable
 internal fun SavedEntryDetailRoute(
     entry: PassEntry,
-    saved: SavedEntry,
-    showSaved: Boolean,
+    saved: SavedEntry?,
     viewModelKey: String,
     onBack: () -> Unit,
     onSessionRequired: () -> Unit,
@@ -112,7 +111,7 @@ internal fun SavedEntryDetailRoute(
     val viewModel =
         hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
             key = viewModelKey,
-            creationCallback = { factory -> factory.create(entry).apply { if (showSaved) showSavedEntry(saved) } },
+            creationCallback = { factory -> factory.create(entry).apply { saved?.let(::showSavedEntry) } },
         )
     EntryDetailScreen(
         viewModel = viewModel,

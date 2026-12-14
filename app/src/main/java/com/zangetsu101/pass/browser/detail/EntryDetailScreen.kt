@@ -45,7 +45,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +66,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zangetsu101.pass.browser.edit.EntryEditorScreen
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
+import com.zangetsu101.pass.browser.platform.OnResumedChanged
 import com.zangetsu101.pass.decryption.NoteField
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.PassEntry
@@ -721,26 +721,4 @@ private fun ShimmerBlock(
                 .height(height)
                 .background(PassColorsDark.Raised, PassShapes.extraSmall),
     )
-}
-
-/** Calls [onChange] with true at each resume and with false at each pause of the screen. */
-@Composable
-internal fun OnResumedChanged(
-    key: Any,
-    onChange: (resumed: Boolean) -> Unit,
-) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val currentOnChange by rememberUpdatedState(onChange)
-    DisposableEffect(key, lifecycleOwner) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> currentOnChange(true)
-                    Lifecycle.Event.ON_PAUSE -> currentOnChange(false)
-                    else -> Unit
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 }

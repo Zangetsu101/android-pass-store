@@ -16,67 +16,33 @@ appId: com.zangetsu101.pass
 - assertNotVisible: "(?s).*JBSWY3DPEHPK3PXP.*"
 - takeScreenshot: "add-otp-rejected"
 
-# A new link replaces the screen. With no match, the form suggests a new OTP-only Entry.
-- openLink: "otpauth://totp/Example%20Corp:e2e-otp?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Corp"
-- extendedWaitUntil:
-    visible: "new otp"
-    timeout: 10000
-- assertNotVisible: "error: hotp is not supported"
-- assertVisible: "otp/example-corp/e2e-otp"
-- assertVisible: "new otp-only entry"
-- assertVisible: "1 line · otp only"
-- assertNotVisible: "(?s).*JBSWY3DPEHPK3PXP.*"
-- takeScreenshot: "add-otp-form"
-
-- tapOn: "save entry"
-# The saved entry opens. The session may need the passphrase first.
-# Only entry detail shows the metadata card, so the waits below fail if the form stays open.
-- extendedWaitUntil:
-    visible: "start session|metadata"
-    timeout: 30000
-- runFlow:
-    when:
-      visible: "start session"
-    commands:
-      - tapOn: "enter passphrase"
-      - inputText: "testpass"
-      - pressKey: Enter
-- extendedWaitUntil:
-    visible: "metadata"
-    timeout: 60000
-- assertVisible: "Example Corp · e2e-otp"
-- assertVisible: "otp/example-corp/e2e-otp\\.gpg"
-- assertNotVisible: "new otp"
-- takeScreenshot: "add-otp-saved"
-
-# Back closes the flow and leaves the app.
-- back
-- assertNotVisible: "metadata"
-
-# A link that matches an entry adds the otp line to it after a decrypt.
+# A new link replaces the screen. It matches alex.dev, which needs a decrypt.
+# Onboarding starts no session, so the decrypt asks for the passphrase on the form.
 - openLink: "otpauth://totp/GitHub:alex.dev?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"
 - extendedWaitUntil:
     visible: "new otp"
     timeout: 10000
+- assertNotVisible: "error: hotp is not supported"
 - assertVisible: "dev/github\\.com/alex\\.dev"
 - assertVisible: "adds the otp to this entry"
 - tapOn: "decrypt"
+- extendedWaitUntil:
+    visible: "start session"
+    timeout: 10000
+- tapOn: "enter passphrase"
+- inputText: "testpass"
+- pressKey: Enter
 - tapOn:
     text: "Allow"
     optional: true
-- runFlow:
-    when:
-      visible: "start session"
-    commands:
-      - tapOn: "enter passphrase"
-      - inputText: "testpass"
-      - pressKey: Enter
 - extendedWaitUntil:
     visible: "\\+ 1 otp line"
     timeout: 60000
+- assertNotVisible: "(?s).*JBSWY3DPEHPK3PXP.*"
 - takeScreenshot: "add-otp-append-form"
 - tapOn: "save entry"
 # The entry has a password and notes, so its metadata card can be below the screen.
+# Only entry detail shows the metadata card, so this wait fails if the form stays open.
 - scrollUntilVisible:
     element: "metadata"
     direction: DOWN
@@ -84,3 +50,26 @@ appId: com.zangetsu101.pass
 - assertVisible: "dev/github\\.com/alex\\.dev\\.gpg"
 - assertNotVisible: "new otp"
 - takeScreenshot: "add-otp-append-saved"
+
+# Back closes the flow and leaves the app.
+- back
+- assertNotVisible: "metadata"
+
+# With no match, the form suggests a new OTP-only Entry. The session is active, so the save opens entry detail at once.
+- openLink: "otpauth://totp/Example%20Corp:e2e-otp?secret=JBSWY3DPEHPK3PXP&issuer=Example%20Corp"
+- extendedWaitUntil:
+    visible: "new otp"
+    timeout: 10000
+- assertVisible: "otp/example-corp/e2e-otp"
+- assertVisible: "new otp-only entry"
+- assertVisible: "1 line · otp only"
+- takeScreenshot: "add-otp-form"
+- tapOn: "save entry"
+- extendedWaitUntil:
+    visible: "metadata"
+    timeout: 30000
+- assertVisible: "Example Corp · e2e-otp"
+- assertVisible: "otp/example-corp/e2e-otp\\.gpg"
+- assertNotVisible: "new otp"
+- assertNotVisible: "start session"
+- takeScreenshot: "add-otp-saved"

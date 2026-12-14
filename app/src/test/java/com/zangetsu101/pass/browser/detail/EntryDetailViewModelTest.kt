@@ -965,8 +965,7 @@ class EntryDetailViewModelTest {
             assertEquals(setOf(2), viewModel.decrypted.revealedFields)
         }
 
-    /** Adds an otp to the login through the writer, as the add otp form does. */
-    private suspend fun TestScope.savedByAnotherScreen(): Pair<PassEntry, SavedEntry> {
+    private suspend fun TestScope.savedByAddOtp(): Pair<PassEntry, SavedEntry> {
         val entry = store.write(LOGIN_PATH, LOGIN)
         val source = EntryEditSource(EditableEntry(LOGIN), entry.encryptedFile.readBytes().ciphertextDigest())
         val saved = store.writer.addOtp(entry, source, OTP_LINK)
@@ -977,7 +976,7 @@ class EntryDetailViewModelTest {
     @Test
     fun `an entry that another screen saved shows at once and needs no decrypt`() =
         detailTest {
-            val (entry, saved) = savedByAnotherScreen()
+            val (entry, saved) = savedByAddOtp()
             val viewModel = createViewModel(entry)
 
             viewModel.showSavedEntry(saved)
@@ -997,7 +996,8 @@ class EntryDetailViewModelTest {
     @Test
     fun `a saved entry does not replace an entry that the screen already decrypts`() =
         detailTest {
-            val (entry, saved) = savedByAnotherScreen()
+            val (entry, saved) = savedByAddOtp()
+            store.write(LOGIN_PATH, "disk password\n")
             val viewModel = createViewModel(entry)
             viewModel.onScreenEntered(unlocker)
             runCurrent()
@@ -1005,7 +1005,8 @@ class EntryDetailViewModelTest {
             viewModel.showSavedEntry(saved)
 
             assertEquals(1, unlockCalls)
-            assertTrue(viewModel.decrypted.canEdit)
+            assertEquals("disk password", String(viewModel.decrypted.credentials.secret))
+            assertEquals(null, viewModel.decrypted.credentials.otp)
         }
 
     private companion object {

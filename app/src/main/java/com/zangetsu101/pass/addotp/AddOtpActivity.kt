@@ -118,8 +118,7 @@ private fun SavedEntryDetail(
     }
     SavedEntryDetailRoute(
         entry = state.entry,
-        saved = state.saved,
-        showSaved = generation == 0,
+        saved = state.saved.takeIf { generation == 0 },
         viewModelKey = "$flowKey-entry-detail-$generation",
         onBack = onClose,
         onSessionRequired = { needsSession = true },

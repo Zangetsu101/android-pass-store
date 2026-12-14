@@ -88,9 +88,13 @@ class EntryWriter
             .async {
                 path.error?.let { throw EntrySaveError(it) }
                 if (secret.isEmpty() || secret.any(Char::isWhitespace)) throw EntrySaveError("enter a password")
-                commitInsert(path, expectedDigest, insertCommitMessage(path.value, passwordSource), "$secret\n$notes")
-                pushInBackground(reportFailure = false)
-                refreshIndex()
+                commitInsert(
+                    path,
+                    expectedDigest,
+                    insertCommitMessage(path.value, passwordSource),
+                    "$secret\n$notes",
+                    reportPushFailure = false,
+                )
             }.await()
 
         internal suspend fun addOtp(
@@ -109,10 +113,7 @@ class EntryWriter
         ) = scope
             .async {
                 path.error?.let { throw EntrySaveError(it) }
-                val saved = commitInsert(path, expectedDigest = null, otpInsertCommitMessage(path.value), "$link\n")
-                pushInBackground(reportFailure = true)
-                refreshIndex()
-                saved
+                commitInsert(path, expectedDigest = null, otpInsertCommitMessage(path.value), "$link\n", reportPushFailure = true)
             }.await()
 
         internal suspend fun delete(
@@ -157,6 +158,7 @@ class EntryWriter
             expectedDigest: ByteArray?,
             message: String,
             plaintext: String,
+            reportPushFailure: Boolean,
         ): SavedEntry {
             lateinit var written: WrittenFile
             val commit =
@@ -165,6 +167,8 @@ class EntryWriter
                     written = encryptFile(root, path.filePath, plaintext)
                     written.edit
                 }
+            pushInBackground(reportPushFailure)
+            refreshIndex()
             return SavedEntry(DecryptedEntry(parseCredentials(plaintext, path.name), written.rawEntry), commit)
         }
 
