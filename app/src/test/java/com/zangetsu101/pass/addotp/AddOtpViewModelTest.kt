@@ -311,6 +311,89 @@ class AddOtpViewModelTest {
         }
 
     @Test
+    fun `a save that replaces an otp line waits for the user to confirm`() =
+        addOtpTest {
+            val old = "pw\notpauth://totp/GitHub:alice-old?secret=MY\n"
+            store.write(GITHUB, old)
+            val vm = decrypted()
+
+            vm.confirmReplace()
+            vm.save()
+            runCurrent()
+
+            assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
+            assertFalse(vm.form.saving)
+            assertEquals(old, store.read(GITHUB))
+            assertEquals(emptyList<String>(), store.git.messages)
+
+            vm.cancelReplace()
+            assertNull(vm.form.replaceToConfirm)
+            assertEquals(old, store.read(GITHUB))
+
+            vm.save()
+            vm.confirmReplace()
+            runCurrent()
+
+            assertEquals("pw\n$LINK\n", store.read(GITHUB))
+            assertEquals(listOf("Replace OTP secret for dev/github.com/alice."), store.git.messages)
+        }
+
+    @Test
+    fun `a lock or another path closes the replace dialog`() =
+        addOtpTest {
+            store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
+            val vm = decrypted()
+            vm.save()
+            assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
+            session.endSession(EndReason.TIMEOUT)
+            runCurrent()
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            vm.confirmReplace()
+            runCurrent()
+            assertEquals(emptyList<String>(), store.git.messages)
+
+            session.createSession("testpass")
+            vm.decrypt(unlocker)
+            runCurrent()
+            vm.save()
+            assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
+            vm.updatePath("otp/github/alice")
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+        }
+
+    @Test
+    fun `a confirmation after the minute locks the form and saves nothing`() =
+        addOtpTest {
+            val old = "pw\notpauth://totp/GitHub:alice-old?secret=MY\n"
+            store.write(GITHUB, old)
+            val vm = decrypted()
+            vm.save()
+
+            elapsed = testScheduler.currentTime + 60_000
+            vm.confirmReplace()
+            runCurrent()
+
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(old, store.read(GITHUB))
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    @Test
+    fun `a second tap on replace saves once`() =
+        addOtpTest {
+            store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
+            val vm = decrypted()
+            vm.save()
+
+            vm.confirmReplace()
+            vm.confirmReplace()
+            runCurrent()
+
+            assertEquals("pw\n$LINK\n", store.read(GITHUB))
+            assertEquals(listOf("Replace OTP secret for dev/github.com/alice."), store.git.messages)
+        }
+
+    @Test
     fun `the replace row names an old line that pass cannot read`() =
         addOtpTest {
             store.write(GITHUB, "pw\notpauth://hotp/Old:bob?secret=MY&counter=0\n")

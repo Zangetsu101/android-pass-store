@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,6 +65,9 @@ internal fun AddOtpForm(
     OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
     val unlock = form.shownUnlock
     val existing = form.target as? OtpTarget.Existing
+    form.replaceToConfirm?.let { replaced ->
+        ConfirmReplaceDialog(form.path, replaced, onConfirm = viewModel::confirmReplace, onCancel = viewModel::cancelReplace)
+    }
 
     PassScaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -141,6 +146,22 @@ private fun TargetPathField(
         onPick = { viewModel.updatePath(if (it.folder) "${it.path}/" else it.path) },
         onChange = viewModel::updatePath,
         tag = field.tag,
+    )
+}
+
+@Composable
+private fun ConfirmReplaceDialog(
+    path: String,
+    old: OtpLabel,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("replace the otp of $path?") },
+        text = { Text(listOfNotNull(old.name?.let { "was $it" }, "git history keeps the old otp line").joinToString(" · ")) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("replace", color = PassColorsDark.Danger) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("cancel") } },
     )
 }
 

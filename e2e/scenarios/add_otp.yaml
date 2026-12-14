@@ -85,3 +85,37 @@ appId: com.zangetsu101.pass
 - assertNotVisible: "new otp"
 - assertNotVisible: "start session"
 - takeScreenshot: "add-otp-saved"
+
+# alex.dev now has an OTP Line. Another OTP Link for GitHub asks the user to confirm before the save replaces it.
+# The new account name shows on entry detail, so the scenario can see which OTP Line the entry keeps.
+- openLink: "otpauth://totp/GitHub:alex.backup?secret=KRSXG5CTMVRXEZLU&issuer=GitHub"
+- extendedWaitUntil:
+    visible: "new otp"
+    timeout: 10000
+- assertVisible: "dev/github\\.com/alex\\.dev"
+- tapOn: "decrypt"
+- extendedWaitUntil:
+    visible: "replaces the otp line"
+    timeout: 60000
+- tapOn: "save entry"
+- extendedWaitUntil:
+    visible: "replace the otp of dev/github\\.com/alex\\.dev\\?"
+    timeout: 10000
+- assertVisible: "was GitHub · alex\\.dev · git history keeps the old otp line"
+- takeScreenshot: "add-otp-replace-confirm"
+- tapOn: "cancel"
+- assertNotVisible: "replace the otp of .*"
+- assertVisible: "replaces the otp line"
+- tapOn: "save entry"
+- tapOn: "replace"
+- scrollUntilVisible:
+    element: "metadata"
+    direction: DOWN
+    timeout: 60000
+- assertNotVisible: "new otp"
+- scrollUntilVisible:
+    element: "GitHub · alex\\.backup"
+    direction: UP
+    timeout: 10000
+- assertNotVisible: "GitHub · alex\\.dev"
+- takeScreenshot: "add-otp-replace-saved"

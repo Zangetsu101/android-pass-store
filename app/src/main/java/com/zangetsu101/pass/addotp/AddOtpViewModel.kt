@@ -83,6 +83,10 @@ internal sealed interface AddOtpUiState {
 
         val replacedOtp: OtpLabel? get() = decrypted?.replacedOtp
 
+        /** The old OTP Line while the replace dialog is open. It is null while the screen is paused. */
+        val replaceToConfirm: OtpLabel?
+            get() = (shownUnlock as? TargetUnlock.Decrypted)?.takeIf { it.confirmingReplace }?.replacedOtp
+
         val command: PassCommand
             get() =
                 if (target is OtpTarget.Existing) {
@@ -142,6 +146,7 @@ internal sealed interface TargetUnlock {
         val path: String,
         internal val source: EntryEditSource,
         val view: UnlockState.Decrypted,
+        val confirmingReplace: Boolean = false,
     ) : TargetUnlock {
         val credentials: Credentials get() = view.credentials
 
@@ -304,9 +309,29 @@ internal class AddOtpViewModel
             updateForm { if (it.unlock == TargetUnlock.NeedsSession) it.copy(unlock = TargetUnlock.Locked) else it }
         }
 
+        /** Any web page can open an OTP Link, so the user must confirm before the save replaces an OTP Line. */
         fun save() {
-            val form = _state.value as? AddOtpUiState.Form ?: return
+            val form = form() ?: return
             if (!form.canSave) return
+            if (form.replacedOtp != null) {
+                setConfirmingReplace(true)
+            } else {
+                write(form)
+            }
+        }
+
+        fun confirmReplace() {
+            lockIfExpired()
+            val form = form() ?: return
+            if (form.replaceToConfirm != null && form.canSave) write(form)
+        }
+
+        fun cancelReplace() = setConfirmingReplace(false)
+
+        private fun setConfirmingReplace(value: Boolean) = updateUnlock { it.copy(confirmingReplace = value) }
+
+        private fun write(form: AddOtpUiState.Form) {
+            setConfirmingReplace(false)
             updateForm { it.copy(saving = true, error = null) }
             viewModelScope.launch {
                 try {
@@ -390,10 +415,11 @@ internal class AddOtpViewModel
 
         private fun updateDecrypted(update: (UnlockState.Decrypted) -> UnlockState.Decrypted) {
             lockIfExpired()
-            updateForm { form ->
-                val unlock = form.decrypted ?: return@updateForm form
-                form.copy(unlock = unlock.copy(view = update(unlock.view)))
-            }
+            updateUnlock { it.copy(view = update(it.view)) }
+        }
+
+        private fun updateUnlock(update: (TargetUnlock.Decrypted) -> TargetUnlock.Decrypted) {
+            updateForm { form -> form.decrypted?.let { form.copy(unlock = update(it)) } ?: form }
         }
 
         private fun updateForm(update: (AddOtpUiState.Form) -> AddOtpUiState.Form) {
