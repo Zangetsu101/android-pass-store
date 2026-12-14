@@ -165,7 +165,6 @@ internal class EntryDetailViewModel
 
         fun onScreenEntered(unlocker: EntryUnlocker) = guard.onScreenEntered(unlocker)
 
-        /** Shows an entry that another screen saved and decrypted, so the screen asks for no second decrypt. */
         fun showSavedEntry(saved: SavedEntry) = guard.showSavedFirst(saved.entry) { it.copy(gitStatus = GitStatus.Tracked(saved.commit)) }
 
         fun onScreenDisposed(changingConfigurations: Boolean) {

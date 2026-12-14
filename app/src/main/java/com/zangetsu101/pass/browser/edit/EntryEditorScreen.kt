@@ -150,7 +150,6 @@ internal fun EntryEditorScreen(
     }
 }
 
-/** A one-line note in the place of the otp card, such as `otp · kept as-is`. */
 @Composable
 internal fun OtpStatusRow(text: AnnotatedString) {
     Text(

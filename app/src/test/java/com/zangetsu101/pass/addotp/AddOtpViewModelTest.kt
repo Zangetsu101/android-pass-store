@@ -63,7 +63,6 @@ class AddOtpViewModelTest {
         Dispatchers.resetMain()
     }
 
-    /** Runs [body] with a set-up app and a store that has two GitHub logins and a card. */
     private fun addOtpTest(body: suspend TestScope.() -> Unit) =
         runTest(testDispatcher) {
             store = testPassStore(tempDir)
@@ -93,7 +92,6 @@ class AddOtpViewModelTest {
         return vm
     }
 
-    /** Opens the form and decrypts the entry that it found. */
     private fun TestScope.decrypted(uri: String = LINK) =
         viewModel(uri).apply {
             decrypt(unlocker)

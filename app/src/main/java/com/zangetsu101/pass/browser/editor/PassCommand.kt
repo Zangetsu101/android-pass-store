@@ -24,10 +24,8 @@ internal data class PassCommand private constructor(
             force: Boolean,
         ) = PassCommand(listOfNotNull(CommandPart("pass insert"), highlight("-m", multiline), highlight("-f", force), CommandPart(path)))
 
-        /** `pass otp insert` makes an OTP-only Entry. */
         fun otpInsert(path: String) = PassCommand(listOf(CommandPart("pass otp insert"), CommandPart(path)))
 
-        /** `pass otp append` adds an OTP Line to an entry. With `-f`, it replaces the OTP Line that the entry has. */
         fun otpAppend(
             path: String,
             force: Boolean,

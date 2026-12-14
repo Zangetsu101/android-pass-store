@@ -199,13 +199,11 @@ internal fun EntryPathField(
 
 internal enum class PathTone { Normal, Warning, Error }
 
-/** The line under the path field. [tone] also sets the color of the field border. */
 internal data class PathStatus(
     val message: String?,
     val tone: PathTone = PathTone.Normal,
 )
 
-/** The store path field with its suggestions and the line under it. A [tag] shows at the end of the field. */
 @Composable
 internal fun PathField(
     input: String,

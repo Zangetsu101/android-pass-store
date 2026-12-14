@@ -93,7 +93,6 @@ class EntryWriter
                 refreshIndex()
             }.await()
 
-        /** Adds [uri] to [entry] as `pass otp append` does. It replaces the OTP Line that the entry has. */
         internal suspend fun addOtp(
             entry: PassEntry,
             source: EntryEditSource,
@@ -104,7 +103,6 @@ class EntryWriter
                 commitEdit(entry, source, message, source.entry.withOtp(uri), "entry changed on disk · decrypt it again")
             }.await()
 
-        /** Makes an OTP-only Entry at [path] as `pass otp insert` does. The path must be free. */
         internal suspend fun insertOtp(
             path: EntryPath,
             uri: String,
@@ -136,7 +134,6 @@ class EntryWriter
                 }.await()
         }
 
-        /** Commits [plaintext] over [entry] when the file still has the digest of [source]. */
         private suspend fun commitEdit(
             entry: PassEntry,
             source: EntryEditSource,
@@ -158,10 +155,6 @@ class EntryWriter
             return SavedEntry(DecryptedEntry(parseCredentials(plaintext, entry.username), rawEntry), commit)
         }
 
-        /**
-         * Commits [plaintext] at [path] when the file there still has [expectedDigest], or is missing when it is null.
-         * It returns the commit and the entry as it was written.
-         */
         private suspend fun commitInsert(
             path: EntryPath,
             expectedDigest: ByteArray?,
@@ -208,7 +201,6 @@ internal class SavedEntry(
     val commit: FileCommitInfo,
 )
 
-/** The save error when a file appeared at the path after the check of the path. */
 internal const val PATH_CHANGED_MESSAGE = "entry changed on disk · check the path and try again"
 
 /** Checks on disk if a new entry can use a path. */

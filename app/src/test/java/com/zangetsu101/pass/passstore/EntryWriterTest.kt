@@ -160,7 +160,6 @@ class EntryWriterTest {
             assertEquals(emptyList<String>(), store.git.messages)
         }
 
-    /** Adds [URI] to the entry at [ALICE] with [plaintext], after a failed push. Returns the saved entry and the commit message. */
     private suspend fun TestScope.addOtpTo(plaintext: String): Pair<SavedEntry, String> {
         val entry = store.write(ALICE, plaintext)
         store.git.pushAnswer = { throw IOException("read-only remote") }

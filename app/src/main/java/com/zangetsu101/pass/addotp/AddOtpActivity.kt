@@ -42,11 +42,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.util.UUID
 import javax.inject.Inject
 
-/**
- * Opens an OTP Link, for example from the camera app, and saves its OTP Line to the store.
- * It runs in its own task affinity, so back always returns to the app that sent the link.
- * A new link while the screen is on top starts the flow again in the same activity.
- */
 @AndroidEntryPoint
 class AddOtpActivity : FragmentActivity() {
     @Inject lateinit var entryWriter: EntryWriter
@@ -93,7 +88,6 @@ class AddOtpActivity : FragmentActivity() {
     }
 }
 
-/** A link and its number among the links that this activity opened. Each link gets its own view models. */
 private data class LinkRequest(
     val count: Int,
     val link: String,
@@ -132,11 +126,6 @@ private fun AddOtpFlow(
     }
 }
 
-/**
- * Entry detail of the saved entry, as the only screen of this flow.
- * The first entry detail shows the entry that the form decrypted, so it does not decrypt again.
- * After the session ends, the passphrase starts a new entry detail, which decrypts again.
- */
 @Composable
 private fun SavedEntryDetail(
     flowKey: String,
@@ -165,7 +154,6 @@ private fun SavedEntryDetail(
     )
 }
 
-/** The passphrase screen of the app. */
 @Composable
 private fun SessionGate(
     onSuccess: () -> Unit,

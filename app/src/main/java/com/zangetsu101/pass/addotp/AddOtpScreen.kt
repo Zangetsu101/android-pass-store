@@ -59,7 +59,6 @@ import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
 
-/** The form that saves the OTP Line of an OTP Link to an entry. Back and the top bar arrow call [onClose]. */
 @Composable
 internal fun AddOtpForm(
     viewModel: AddOtpViewModel,
@@ -181,7 +180,6 @@ private fun TargetPathField(
     )
 }
 
-/** The other matches of the link. A path that names an entry gets no fuzzy suggestions. */
 private fun targetSuggestions(
     form: AddOtpUiState.Form,
     options: EntryPathOptions,
@@ -192,7 +190,6 @@ private fun targetSuggestions(
         else -> options.suggestions(EntryPath(form.path))
     }
 
-/** Takes the place of the otp card when the save replaces the OTP Line. */
 @Composable
 private fun ReplacedOtpRow(old: OtpLabel) {
     OtpStatusRow(
@@ -204,7 +201,6 @@ private fun ReplacedOtpRow(old: OtpLabel) {
     )
 }
 
-/** A link that pass cannot save. It shows the reason and the name from the link, never the secret. */
 @Composable
 internal fun AddOtpRejected(
     rejected: AddOtpUiState.Rejected,
@@ -242,7 +238,6 @@ internal fun AddOtpRejected(
     }
 }
 
-/** The issuer and the account from the link, in the style of the metadata card. */
 @Composable
 private fun LinkCard(label: OtpLabel) {
     val rows = listOfNotNull(label.issuer?.let { "issuer" to it }, label.account?.let { "account" to it })

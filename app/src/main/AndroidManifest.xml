@@ -60,10 +60,9 @@
             android:windowSoftInputMode="adjustResize"
             tools:ignore="Instantiatable" />
 
-        <!-- Opens otpauth:// links, such as a QR code from the camera app. An empty task
-             affinity keeps it out of the task of MainActivity, so back returns to the
-             app that sent the link. Any app can send a link, so the screen never saves
-             without a tap. -->
+        <!-- An empty taskAffinity keeps this activity out of the task of MainActivity,
+             so back returns to the app that sent the link. Any app can send a link,
+             so the screen never saves without a tap. -->
         <activity
             android:name=".addotp.AddOtpActivity"
             android:autoRemoveFromRecents="true"

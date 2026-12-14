@@ -55,7 +55,6 @@ import kotlinx.coroutines.launch
 internal sealed interface AddOtpUiState {
     data object Loading : AddOtpUiState
 
-    /** A link that pass cannot save. [label] comes from the link and is never secret. */
     data class Rejected(
         val reason: String,
         val detail: String,
@@ -76,7 +75,7 @@ internal sealed interface AddOtpUiState {
     ) : AddOtpUiState {
         private val decrypted get() = unlock as? TargetUnlock.Decrypted
 
-        /** The unlock state to show. It hides a decrypted entry while the screen is paused, so the recents screenshot shows no secret. */
+        /** Hides a decrypted entry while the screen is paused, so the recents screenshot shows no secret. */
         val shownUnlock: TargetUnlock get() = if (decrypted != null && !resumed) TargetUnlock.Locked else unlock
 
         val replacedOtp: OtpLabel? get() = decrypted?.replacedOtp
@@ -110,7 +109,6 @@ internal sealed interface AddOtpUiState {
     ) : AddOtpUiState
 }
 
-/** What the path in the form points at. */
 internal sealed interface OtpTarget {
     data object Empty : OtpTarget
 
@@ -125,13 +123,11 @@ internal sealed interface OtpTarget {
     ) : OtpTarget
 }
 
-/** The decrypt of an existing target. Only a decrypted entry can take the otp. */
 internal sealed interface TargetUnlock {
     data object Locked : TargetUnlock
 
     data object Decrypting : TargetUnlock
 
-    /** The decrypt needs a session. The screen asks for the passphrase and then decrypts again. */
     data object NeedsSession : TargetUnlock
 
     data class Failed(
@@ -146,7 +142,6 @@ internal sealed interface TargetUnlock {
     ) : TargetUnlock {
         val credentials: Credentials get() = view.credentials
 
-        /** The label of the OTP Line that the save replaces, or null when the entry has none. */
         val replacedOtp: OtpLabel?
             get() =
                 if (source.entry.hasOtp) credentials.otp?.label ?: OtpLabel.None else null
@@ -155,7 +150,6 @@ internal sealed interface TargetUnlock {
     }
 }
 
-/** The add otp screen: it saves the OTP Line of an OTP Link to an entry, or makes an OTP-only Entry. */
 @HiltViewModel(assistedFactory = AddOtpViewModel.Factory::class)
 internal class AddOtpViewModel
     @AssistedInject
@@ -287,10 +281,6 @@ internal class AddOtpViewModel
                 }
         }
 
-        /**
-         * A paused screen shows no secret, but keeps the decrypted entry until its deadline.
-         * A resumed screen locks at once when the deadline passed while it was paused.
-         */
         fun onLifecycleChanged(resumed: Boolean) {
             this.resumed = resumed
             lockIfExpired()

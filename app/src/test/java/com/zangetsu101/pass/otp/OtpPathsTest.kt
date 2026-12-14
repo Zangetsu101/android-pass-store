@@ -60,7 +60,10 @@ class OtpPathsTest {
         assertEquals("otp/acme/a-b", defaultOtpPath(OtpLabel("Acme", "a/b")))
         assertEquals("otp/acme", defaultOtpPath(OtpLabel("Acme", null)))
         assertEquals("", defaultOtpPath(OtpLabel(null, null)))
-        // A dot would make the folder look like a site, and autofill would offer the entry there.
+    }
+
+    @Test
+    fun `the issuer folder of a new entry has no dot, so autofill does not read it as a site`() {
         assertEquals("otp/example-com/alice", defaultOtpPath(OtpLabel("example.com", "alice")))
     }
 }

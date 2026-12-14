@@ -8,7 +8,6 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 sealed interface Otp {
-    /** The name in the link. It is null for an [Invalid] line that is not an `otpauth://` link. */
     val label: OtpLabel?
 
     class Totp internal constructor(
@@ -38,7 +37,6 @@ sealed interface Otp {
         override fun toString(): String = "Totp(digits=$digits, period=$period, algorithm=$algorithm, label=$label)"
     }
 
-    /** [label] is null when the line is not an `otpauth://` link. */
     data class Invalid(
         val problem: OtpProblem,
         override val label: OtpLabel? = null,
@@ -54,12 +52,10 @@ enum class OtpProblem(
     Hotp("hotp is not supported"),
 }
 
-/** The issuer and the account from the label of an `otpauth://` link. They are not secret. */
 data class OtpLabel(
     val issuer: String?,
     val account: String?,
 ) {
-    /** The text that the otp card shows, such as `GitLab · alice`, or null when the link has no name. */
     val name: String? get() = listOfNotNull(issuer, account).joinToString(" · ").ifEmpty { null }
 
     companion object {

@@ -98,10 +98,6 @@ fun EntryDetailRoute(
     )
 }
 
-/**
- * Entry detail of an entry that another screen saved. While [showSaved] is true, the screen shows [saved] and does not decrypt again.
- * Each [viewModelKey] gets its own entry detail.
- */
 @Composable
 internal fun SavedEntryDetailRoute(
     entry: PassEntry,

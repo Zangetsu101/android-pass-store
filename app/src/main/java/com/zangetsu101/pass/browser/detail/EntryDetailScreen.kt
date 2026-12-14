@@ -308,7 +308,6 @@ private fun EntryTopBar(
     }
 }
 
-/** What the user can do with the decrypted cards. */
 internal class DecryptedActions(
     val onCopySecret: () -> Unit,
     val onToggleReveal: () -> Unit,
@@ -316,7 +315,6 @@ internal class DecryptedActions(
     val onCopyField: (Int) -> Unit,
 )
 
-/** The cards of a decrypted entry. [otpContent] shows the OTP Line when the entry has one. */
 @Composable
 internal fun DecryptedContent(
     unlock: UnlockState.Decrypted,
@@ -452,7 +450,6 @@ private fun FieldRow(
     }
 }
 
-/** The live code of an OTP Line. The issuer and the account from the link show above the code. */
 @Composable
 internal fun OtpCard(
     otp: Otp,

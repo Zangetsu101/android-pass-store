@@ -59,10 +59,7 @@ internal class EditableEntry(
         return join(result)
     }
 
-    /**
-     * The file with [uri] as its OTP Line, as `pass otp append` writes it. [uri] replaces the first OTP Line,
-     * or goes after the last line when there is none. Every other line stays as it is.
-     */
+    /** Writes [uri] into the entry as `pass otp append` does. */
     fun withOtp(uri: String): String {
         val index = lines.indexOfFirst { isOtpLine(it.text) }
         val result =

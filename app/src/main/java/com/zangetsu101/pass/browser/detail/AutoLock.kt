@@ -7,10 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * The minute for which a screen shows a decrypted entry. [onExpire] locks the screen when the minute is over.
- * The deadline uses the time since boot, so the entry locks when the user returns after the device sleeps.
- */
+/** The deadline uses the time since boot, so the entry locks when the user returns after the device sleeps. */
 internal class AutoLock(
     private val scope: CoroutineScope,
     private val clock: BrowserClock,
@@ -19,7 +16,6 @@ internal class AutoLock(
     private var deadline: Long? = null
     private var job: Job? = null
 
-    /** True when the minute is over and [stop] did not run after it. */
     val isExpired: Boolean get() = deadline?.let { clock.elapsedRealtimeMillis() >= it } == true
 
     fun start() {

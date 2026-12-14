@@ -103,7 +103,6 @@ internal class EntrySessionGuard(
             }
     }
 
-    /** Shows an entry that another screen decrypted and saved, in the place of the first decryption. */
     fun showSavedFirst(
         saved: DecryptedEntry,
         applySave: (EntryDetailUiState) -> EntryDetailUiState,
