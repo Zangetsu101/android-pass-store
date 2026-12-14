@@ -39,11 +39,12 @@ class AddOtpActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        request = LinkRequest(0, intent?.dataString.orEmpty())
+        // A keyed view model stays in the activity until the activity finishes, also through recreation.
+        request = LinkRequest(savedInstanceState?.getInt(FLOW_ID_KEY) ?: 0, intent?.dataString.orEmpty())
         enableEdgeToEdge()
         setContent {
             EntryScreenHost(this, decryption, entryWriter) {
-                key(request.count) { AddOtpFlow("add-otp-${request.count}", request.link, onClose = ::finish, onSetUp = ::openApp) }
+                key(request.flowId) { AddOtpFlow("add-otp-${request.flowId}", request.link, onClose = ::finish, onSetUp = ::openApp) }
             }
         }
     }
@@ -51,7 +52,12 @@ class AddOtpActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        request = LinkRequest(request.count + 1, intent.dataString.orEmpty())
+        request = LinkRequest(request.flowId + 1, intent.dataString.orEmpty())
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(FLOW_ID_KEY, request.flowId)
     }
 
     private fun openApp() {
@@ -60,8 +66,10 @@ class AddOtpActivity : FragmentActivity() {
     }
 }
 
+private const val FLOW_ID_KEY = "flow_id"
+
 private data class LinkRequest(
-    val count: Int,
+    val flowId: Int,
     val link: String,
 )
 

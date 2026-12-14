@@ -25,6 +25,18 @@ appId: com.zangetsu101.pass
 - assertNotVisible: "error: hotp is not supported"
 - assertVisible: "dev/github\\.com/alex\\.dev"
 - assertVisible: "adds the otp to this entry"
+
+# A config change keeps the newest link, not the link that the screen opened first.
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil:
+    visible: "new otp"
+    timeout: 10000
+- assertNotVisible: "error: hotp is not supported"
+- takeScreenshot: "add-otp-after-rotate"
+- setOrientation: PORTRAIT
+- extendedWaitUntil:
+    visible: "decrypt"
+    timeout: 10000
 - tapOn: "decrypt"
 - extendedWaitUntil:
     visible: "start session"
