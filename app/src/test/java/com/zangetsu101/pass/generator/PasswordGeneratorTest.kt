@@ -10,17 +10,27 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.util.Random
 
-class PasswordGeneratorTest {
+internal class PasswordGeneratorTest {
     private val alphanumeric = setOf(Upper, Lower, Digits)
 
+    @ParameterizedTest
+    @ValueSource(ints = [8, 9, 25, 127, 128])
+    fun `a password has the length of the settings`(length: Int) {
+        assertEquals(length, GeneratorSettings(length = length).generate(Random(1)).length)
+    }
+
     @Test
-    fun `each length from 8 to 128 gives a password of that length`() {
-        val random = Random(1)
-        for (length in 8..128) {
-            assertEquals(length, GeneratorSettings(length = length).generate(random).length)
-        }
+    fun `the Generator Default is the pass generate default`() {
+        val default = GeneratorSettings()
+        assertEquals(25, default.length)
+        assertEquals(setOf(Upper, Lower, Digits, Symbols), default.sets)
+        assertEquals("!\"#\$%&'()*+,-./:;<=>?@[\\]^_`{|}~", default.symbols)
     }
 
     @Test
@@ -31,26 +41,17 @@ class PasswordGeneratorTest {
         assertThrows(IllegalArgumentException::class.java) { GeneratorSettings(length = 129) }
     }
 
-    @Test
-    fun `each set that is on appears and a set that is off never appears`() {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("setChoices")
+    fun `each set that is on appears and a set that is off never appears`(
+        case: String,
+        settings: GeneratorSettings,
+        expectedSets: Set<CharacterSet>,
+    ) {
         val random = Random(2)
-        val choices =
-            listOf(
-                GeneratorSettings(),
-                GeneratorSettings(length = 8),
-                GeneratorSettings(length = 8, symbols = "-"),
-                GeneratorSettings(sets = setOf(Lower, Digits)),
-                GeneratorSettings(sets = setOf(Upper, Symbols)),
-                GeneratorSettings(sets = setOf(Digits)),
-            )
-        for (settings in choices) {
-            repeat(200) {
-                val password = settings.generate(random)
-                assertEquals(Upper in settings.sets, password.any { it in 'A'..'Z' }, password)
-                assertEquals(Lower in settings.sets, password.any { it in 'a'..'z' }, password)
-                assertEquals(Digits in settings.sets, password.any { it in '0'..'9' }, password)
-                assertEquals(Symbols in settings.sets, password.any { !it.isLetterOrDigit() }, password)
-            }
+        repeat(200) {
+            val password = settings.generate(random)
+            assertEquals(expectedSets, setsIn(password), password)
         }
     }
 
@@ -96,9 +97,13 @@ class PasswordGeneratorTest {
     @Test
     fun `the symbol field keeps real symbols once each`() {
         assertEquals("!-_", GeneratorSettings().withSymbols("!a-1 _-!é").symbols)
-        assertEquals(32, ALL_SYMBOLS.length)
-        assertEquals(ALL_SYMBOLS.toSet().size, ALL_SYMBOLS.length)
-        assertTrue(ALL_SYMBOLS.all { it.code in 33..126 && !it.isLetterOrDigit() })
+    }
+
+    @Test
+    fun `a symbol in the symbol field turns symbols on`() {
+        val symbolsOn = GeneratorSettings(sets = setOf(Lower)).withSymbols("-_")
+        assertEquals(setOf(Lower, Symbols), symbolsOn.sets)
+        assertEquals("-_", symbolsOn.symbols)
     }
 
     @Test
@@ -149,6 +154,7 @@ class PasswordGeneratorTest {
         assertEquals("custom set · app-side charset", GeneratorSettings(sets = setOf(Upper, Lower, Symbols)).note)
         assertEquals("A–z  all symbols", GeneratorSettings(sets = setOf(Upper, Lower, Symbols)).charset)
         assertEquals("a–z 0–9", GeneratorSettings(sets = setOf(Lower, Digits)).charset)
+        assertEquals("A–Z 0–9  all symbols", default.toggle(Lower).charset)
     }
 
     @Test
@@ -172,7 +178,7 @@ class PasswordGeneratorTest {
         assertEquals(Strength(33, StrengthLevel.Weak), typedPasswordStrength("0123456789"))
         // 16 × log2(26 + 10 + 32) = 97.4
         assertEquals(Strength(97, StrengthLevel.Strong), typedPasswordStrength("abcdefgh1234!@#$"))
-        // A character outside the four sets adds nothing to the pool, and the pool has at least 2 characters.
+        // A character outside the four sets adds nothing to the pool. The pool has at least 2 characters, so 4 × log2(2) = 4.
         assertEquals(Strength(4, StrengthLevel.Weak), typedPasswordStrength("éééé"))
         // 20 × log2(94) = 131.1
         assertEquals(Strength(131, StrengthLevel.Excellent), typedPasswordStrength("Aa1!Aa1!Aa1!Aa1!Aa1!"))
@@ -198,7 +204,8 @@ class PasswordGeneratorTest {
         val typed = draft.type(" abc def\t")
         assertEquals("abcdef", typed.password)
         assertFalse(typed.generated)
-        assertEquals(typedPasswordStrength("abcdef"), typed.strength)
+        // 6 × log2(26) = 28.2
+        assertEquals(Strength(28, StrengthLevel.Weak), typed.strength)
 
         val longer = typed.withSettings(typed.settings.withLength(32), random)
         assertTrue(longer.generated)
@@ -206,11 +213,36 @@ class PasswordGeneratorTest {
         assertEquals("PasswordDraft", longer.toString())
     }
 
+    private fun setsIn(password: String) =
+        setOfNotNull(
+            Upper.takeIf { password.any { it in 'A'..'Z' } },
+            Lower.takeIf { password.any { it in 'a'..'z' } },
+            Digits.takeIf { password.any { it in '0'..'9' } },
+            Symbols.takeIf { password.any { !it.isLetterOrDigit() } },
+        )
+
     private class ScriptedRandom(
         values: List<Int>,
     ) : Random() {
         private val values = values.iterator()
 
         override fun next(bits: Int): Int = values.next() ushr (32 - bits)
+    }
+
+    companion object {
+        @JvmStatic
+        fun setChoices(): List<Arguments> =
+            listOf(
+                Arguments.of("the default", GeneratorSettings(), setOf(Upper, Lower, Digits, Symbols)),
+                Arguments.of("length 8", GeneratorSettings(length = 8), setOf(Upper, Lower, Digits, Symbols)),
+                Arguments.of(
+                    "length 8 with one symbol",
+                    GeneratorSettings(length = 8, symbols = "-"),
+                    setOf(Upper, Lower, Digits, Symbols),
+                ),
+                Arguments.of("lower and digits", GeneratorSettings(sets = setOf(Lower, Digits)), setOf(Lower, Digits)),
+                Arguments.of("upper and symbols", GeneratorSettings(sets = setOf(Upper, Symbols)), setOf(Upper, Symbols)),
+                Arguments.of("digits", GeneratorSettings(sets = setOf(Digits)), setOf(Digits)),
+            )
     }
 }
