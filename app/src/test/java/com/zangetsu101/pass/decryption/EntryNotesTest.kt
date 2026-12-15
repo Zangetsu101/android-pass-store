@@ -45,7 +45,7 @@ class EntryNotesTest {
     }
 
     @Test
-    fun `OTP lines are in neither the fields nor the lines`() {
+    fun `OTP Lines are in neither the fields nor the lines`() {
         val notes = parseEntryNotes("user: bob\n  otpauth://totp/x?secret=ABC\nnote")
 
         assertEquals(listOf(NoteField("user", "bob")), notes.fields)
@@ -75,6 +75,11 @@ class EntryNotesTest {
 
         assertEquals(secret, secret.filter { NoteField(it, "x").secret })
         assertEquals(emptyList<String>(), plain.filter { NoteField(it, "x").secret })
+    }
+
+    @Test
+    fun `the text of a Note Field leaves out the value`() {
+        assertEquals("NoteField(pin)", NoteField("pin", "1234").toString())
     }
 
     @Test
