@@ -2,13 +2,19 @@
 package com.zangetsu101.pass.settings
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zangetsu101.pass.autofill.AutofillHistory
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.gitsync.SyncStatus
 import com.zangetsu101.pass.keymanagement.KeyManager
+import com.zangetsu101.pass.keymanagement.crypto.CryptoStore
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionState
@@ -24,8 +30,11 @@ import com.zangetsu101.pass.testing.testAppPreferences
 import com.zangetsu101.pass.testing.testSshKeyStore
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -35,6 +44,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
@@ -42,11 +52,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
+import java.security.KeyStoreException
 import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -62,10 +74,13 @@ class SettingsViewModelTest {
     @BeforeEach
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        mockkStatic(Log::class)
+        every { Log.w(any(), any<String>(), any()) } returns 0
     }
 
     @AfterEach
     fun tearDown() {
+        unmockkStatic(Log::class)
         Dispatchers.resetMain()
     }
 
@@ -74,12 +89,14 @@ class SettingsViewModelTest {
         scope: TestScope,
         sessionState: SessionState,
         autofillStore: DataStore<Preferences>?,
+        preferencesStore: DataStore<Preferences>?,
+        private val brokenKeyStores: List<CryptoStore>,
     ) {
         val filesDir = File(tempDir, "files").apply { mkdirs() }
         val session = FakeSessionOperations(sessionState)
         val gpgKeyStore = GpgKeyStoreImpl(InMemoryCryptoStore())
         val sshKeyStore = testSshKeyStore()
-        val preferences: AppPreferences = scope.testAppPreferences(tempDir)
+        val preferences: AppPreferences = preferencesStore?.let(::AppPreferences) ?: scope.testAppPreferences(tempDir)
         val git = FakeGitSync(File(filesDir, "repo"))
         val autofillHistory =
             AutofillHistory(
@@ -95,7 +112,7 @@ class SettingsViewModelTest {
             SettingsViewModel(
                 context = context,
                 sessionOperations = session,
-                keyManagement = KeyManager(session, setOf(gpgKeyStore, sshKeyStore)),
+                keyManagement = KeyManager(session, brokenKeyStores.toSet() + gpgKeyStore + sshKeyStore),
                 gpgKeyOperations = gpgKeyStore,
                 appPreferences = preferences,
                 gitSync = git,
@@ -107,8 +124,10 @@ class SettingsViewModelTest {
     private fun screenTest(
         sessionState: SessionState = SessionState.Inactive(EndReason.MANUAL),
         autofillStore: DataStore<Preferences>? = null,
+        preferencesStore: DataStore<Preferences>? = null,
+        brokenKeyStores: List<CryptoStore> = emptyList(),
         body: suspend TestScope.(Screen) -> Unit,
-    ) = runTest(testDispatcher) { body(Screen(this, sessionState, autofillStore)) }
+    ) = runTest(testDispatcher) { body(Screen(this, sessionState, autofillStore, preferencesStore, brokenKeyStores)) }
 
     /** Collects each flow in the background, as the screen does, so that a `WhileSubscribed` flow reads its source. */
     private fun TestScope.subscribe(vararg flows: StateFlow<*>) {
@@ -246,30 +265,27 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `clearAllData shows clearing until it is done and then calls onComplete`() =
+    fun `clearAllData shows clearing until it is done and then opens onboarding`() =
         screenTest { screen ->
             val vm = screen.open()
             advanceUntilIdle()
 
-            var completed = false
-            vm.clearAllData { completed = true }
+            var result: ClearResult? = null
+            vm.clearAllData { result = it }
             assertTrue(vm.state.value.clearing)
-            assertFalse(completed)
+            assertNull(result)
 
             advanceUntilIdle()
             assertFalse(vm.state.value.clearing)
-            assertTrue(completed)
+            assertEquals(ClearResult.ALL_DELETED, result)
+            assertNull(result!!.message)
+            assertTrue(result!!.opensOnboarding)
         }
 
     @Test
     fun `clearAllData removes the keys, the repo folder and the preferences, and ends the session`() =
         screenTest(SessionState.Active) { screen ->
-            screen.gpgKeyStore.storeImportedGpgKey(armoredKey())
-            screen.sshKeyStore.generateSshKey()
-            File(screen.filesDir, "repo/github.com/alice.gpg").apply { parentFile?.mkdirs() }.writeText("ciphertext")
-            File(screen.filesDir, "other.txt").writeText("other")
-            screen.preferences.setRemoteUrl("git@github.com:alice/pass.git")
-            screen.preferences.setSessionTimeout(15)
+            screen.storeData()
             val vm = screen.open()
             advanceUntilIdle()
 
@@ -300,17 +316,105 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `clearAllData completes when the autofill history cannot be cleared`() =
+    fun `clearAllData deletes nothing and stays on settings when the preferences cannot be cleared`() =
+        screenTest(SessionState.Active, preferencesStore = FailingWriteStore()) { screen ->
+            screen.storeData(withPreferences = false)
+            screen.autofillHistory.record("shop.example.com", lastUsedCard)
+            val vm = screen.open()
+            advanceUntilIdle()
+
+            var result: ClearResult? = null
+            vm.clearAllData { result = it }
+            advanceUntilIdle()
+
+            assertEquals(ClearResult.NOTHING_DELETED, result)
+            assertEquals("could not delete the local store · try again", result!!.message)
+            assertFalse(result!!.opensOnboarding)
+            assertFalse(vm.state.value.clearing)
+            assertTrue(screen.gpgKeyStore.exists())
+            assertTrue(screen.sshKeyStore.exists())
+            assertTrue(File(screen.filesDir, "repo/github.com/alice.gpg").isFile)
+            assertEquals(SessionState.Active, screen.session.sessionState.value)
+            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank("shop.example.com", cards))
+        }
+
+    @Test
+    fun `clearAllData reports no result when the screen closes during the delete`() =
+        screenTest(preferencesStore = HangingWriteStore()) { screen ->
+            val owner = ViewModelStore()
+            val vm = ViewModelProvider.create(owner, viewModelFactory { initializer { screen.open() } })[SettingsViewModel::class]
+
+            var result: ClearResult? = null
+            vm.clearAllData { result = it }
+            runCurrent()
+            owner.clear()
+            advanceUntilIdle()
+
+            assertNull(result)
+        }
+
+    @Test
+    fun `clearAllData deletes the rest and opens onboarding when a key store cannot delete its key`() =
+        screenTest(SessionState.Active, brokenKeyStores = listOf(UndeletableKeyStore())) { screen ->
+            screen.storeData()
+            screen.autofillHistory.record("shop.example.com", lastUsedCard)
+            val vm = screen.open()
+            advanceUntilIdle()
+
+            var result: ClearResult? = null
+            vm.clearAllData { result = it }
+            advanceUntilIdle()
+
+            assertEquals(ClearResult.SOME_DATA_LEFT, result)
+            assertEquals("could not delete some local data", result!!.message)
+            assertTrue(result!!.opensOnboarding)
+            assertFalse(vm.state.value.clearing)
+            assertFalse(screen.gpgKeyStore.exists())
+            assertFalse(screen.sshKeyStore.exists())
+            assertFalse(File(screen.filesDir, "repo").exists())
+            assertEquals("", screen.preferences.remoteUrl.first())
+            assertEquals(SessionState.Inactive(EndReason.MANUAL), screen.session.sessionState.value)
+            assertEquals(cards, screen.autofillHistory.rank("shop.example.com", cards))
+        }
+
+    @Test
+    fun `clearAllData deletes the rest and opens onboarding when the repo folder cannot be fully deleted`() =
+        screenTest { screen ->
+            screen.storeData()
+            val locked = File(screen.filesDir, "repo/locked").apply { mkdirs() }
+            File(locked, "entry.gpg").writeText("ciphertext")
+            locked.setWritable(false)
+            assumeFalse(locked.canWrite(), "file permissions have no effect for root")
+            try {
+                val vm = screen.open()
+                advanceUntilIdle()
+
+                var result: ClearResult? = null
+                vm.clearAllData { result = it }
+                advanceUntilIdle()
+
+                assertEquals(ClearResult.SOME_DATA_LEFT, result)
+                assertFalse(screen.gpgKeyStore.exists())
+                assertFalse(screen.sshKeyStore.exists())
+                assertFalse(File(screen.filesDir, "repo/github.com/alice.gpg").exists())
+                assertEquals("", screen.preferences.remoteUrl.first())
+            } finally {
+                locked.setWritable(true)
+            }
+        }
+
+    @Test
+    fun `clearAllData opens onboarding and says that data was left when the Autofill History cannot be cleared`() =
         screenTest(autofillStore = FailingWriteStore()) { screen ->
             val vm = screen.open()
             advanceUntilIdle()
 
-            var completed = false
-            vm.clearAllData { completed = true }
+            var result: ClearResult? = null
+            vm.clearAllData { result = it }
             advanceUntilIdle()
 
             assertFalse(vm.state.value.clearing)
-            assertTrue(completed)
+            assertEquals(ClearResult.SOME_DATA_LEFT, result)
         }
 
     @Test
@@ -339,6 +443,30 @@ class SettingsViewModelTest {
 
             assertEquals(false, cleared)
         }
+
+    private suspend fun Screen.storeData(withPreferences: Boolean = true) {
+        gpgKeyStore.storeImportedGpgKey(armoredKey())
+        sshKeyStore.generateSshKey()
+        File(filesDir, "repo/github.com/alice.gpg").apply { parentFile?.mkdirs() }.writeText("ciphertext")
+        File(filesDir, "other.txt").writeText("other")
+        if (withPreferences) {
+            preferences.setRemoteUrl("git@github.com:alice/pass.git")
+            preferences.setSessionTimeout(15)
+        }
+    }
+
+    /** A key in the Android Keystore that the system refuses to delete. */
+    private class UndeletableKeyStore : CryptoStore {
+        override fun exists() = true
+
+        override fun delete() = throw KeyStoreException("the keystore is locked")
+    }
+
+    private class HangingWriteStore : DataStore<Preferences> {
+        override val data: Flow<Preferences> = emptyFlow()
+
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = awaitCancellation()
+    }
 
     private class FailingWriteStore : DataStore<Preferences> {
         override val data: Flow<Preferences> = emptyFlow()
