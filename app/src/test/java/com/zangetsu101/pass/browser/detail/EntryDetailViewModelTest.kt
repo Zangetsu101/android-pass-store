@@ -279,6 +279,46 @@ class EntryDetailViewModelTest {
         }
 
     @Test
+    fun `pausing hides delete confirmation and OTP copied state until resume before the deadline`() =
+        detailTest {
+            var elapsed = 0L
+            clock.elapsed = { elapsed }
+            givenOtpEntry()
+            val vm = createViewModel()
+            vm.authenticate(unlocker)
+            runCurrent()
+
+            vm.copyOtp()
+            vm.requestDelete()
+            assertTrue(vm.state.value.otpCopied)
+            assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
+
+            vm.onLifecycleChanged(resumed = false)
+            assertFalse(vm.state.value.otpCopied)
+            assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
+
+            elapsed = 1_000L
+            vm.onLifecycleChanged(resumed = true)
+            assertTrue(vm.state.value.otpCopied)
+            assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
+        }
+
+    @Test
+    fun `copyEditorPassword copies non-empty draft secret with configured timeout`() =
+        detailTest {
+            preferences.setClipboardTimeout(15)
+            val vm = editing()
+            vm.updateEditorPassword("draft-secret")
+
+            vm.copyEditorPassword()
+            assertEquals(listOf(SecretCopy("password", "draft-secret", 15_000L)), clipboard.copies)
+
+            vm.updateEditorPassword("")
+            vm.copyEditorPassword()
+            assertEquals(1, clipboard.copies.size)
+        }
+
+    @Test
     fun `a confirmed delete removes the entry file`() =
         detailTest {
             val vm = unlocked()

@@ -293,7 +293,10 @@ class AddOtpViewModelTest {
             assertEquals(emptyList<String>(), store.git.messages)
 
             vm.save()
+            assertTrue(vm.form.saving)
+            assertFalse(vm.form.canSave)
             vm.updatePath("otp/github/alice")
+            assertEquals("dev/github.com/alice", vm.form.path)
             runCurrent()
 
             val saved = vm.state.value as AddOtpUiState.Saved

@@ -262,6 +262,13 @@ class EntryUnlockTest {
             elapsed = 60_000L
             unlock.onLifecycleChanged(resumed = true)
             assertEquals(3, locks)
+
+            elapsed = null
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(4, locks)
         }
 
     @Test
