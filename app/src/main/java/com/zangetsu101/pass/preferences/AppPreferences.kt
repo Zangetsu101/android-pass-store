@@ -41,7 +41,6 @@ class AppPreferences
         /** The release that the last update check found, as JSON. Null when no update is known. */
         val knownUpdateJson: Flow<String?> = store.data.map { it[KEY_KNOWN_UPDATE] }
 
-        /** The time of the last clone, sync, or push, in epoch milliseconds. Null when never synced. */
         val lastSyncEpochMs: Flow<Long?> = store.data.map { it[KEY_LAST_SYNC] }
 
         suspend fun setRemoteUrl(url: String) = store.edit { it[KEY_REMOTE_URL] = url }

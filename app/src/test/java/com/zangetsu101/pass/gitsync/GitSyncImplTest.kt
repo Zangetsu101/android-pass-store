@@ -5,8 +5,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpServer
 import com.zangetsu101.pass.decryption.ciphertextDigest
+import com.zangetsu101.pass.keymanagement.crypto.PlainCryptoStore
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
-import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStoreImpl
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassStoreImpl
@@ -34,6 +34,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.net.InetSocketAddress
+import java.security.KeyStoreException
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -749,29 +750,51 @@ class GitSyncImplTest {
         }
 
     @Test
-    fun `sync loads the ssh key when the git config remote url uses ssh`() =
+    fun `sync reads the ssh key only when the git config remote url uses ssh`() =
         runTest {
-            val realKeyStore = SshKeyStoreImpl(InMemoryCryptoStore(), InMemoryCryptoStore()).apply { generateSshKey() }
-            var keyLoaded = false
-            val trackingKeyStore =
-                object : SshKeyStore by realKeyStore {
-                    override fun getSshKey() = realKeyStore.getSshKey().also { keyLoaded = true }
-                }
-            val sshGitSync = remote.gitSync(clock, sshKeyStore = trackingKeyStore)
+            val sshGitSync = remote.gitSync(clock, sshKeyStore = SshKeyStoreImpl(UnreadableKeyStore(), UnreadableKeyStore()))
             sshGitSync.clone(remote.uri, repoDir.toPath())
 
             sshGitSync.sync()
-            assertFalse(keyLoaded)
 
+            setRemoteUrl("origin", "ssh://127.0.0.1:1/store.git")
+            val failure = runCatching { sshGitSync.sync() }.exceptionOrNull()
+
+            assertEquals(SyncError.RecoveryFailure("git fetch failed. try syncing again."), failure)
+        }
+
+    @Test
+    fun `sync reads the ssh key for a git@ url on a non-origin tracked remote`() =
+        runTest {
+            val sshGitSync = remote.gitSync(clock, sshKeyStore = SshKeyStoreImpl(UnreadableKeyStore(), UnreadableKeyStore()))
+            sshGitSync.clone(remote.uri, repoDir.toPath())
             Git.open(repoDir).use { git ->
+                val branch = git.repository.branch
                 git.repository.config.apply {
-                    setString("remote", "origin", "url", "ssh://127.0.0.1:1/store.git")
+                    setString("branch", branch, "remote", "upstream")
+                    setString("remote", "upstream", "url", "git@127.0.0.1:alice/store.git")
                     save()
                 }
             }
-            runCatching { sshGitSync.sync() }
 
-            assertTrue(keyLoaded)
+            val failure = runCatching { sshGitSync.sync() }.exceptionOrNull()
+
+            assertEquals(SyncError.RecoveryFailure("git fetch failed. try syncing again."), failure)
+        }
+
+    @Test
+    fun `push reads the ssh key when the git config remote url uses ssh`() =
+        runTest {
+            val sshGitSync = remote.gitSync(clock, sshKeyStore = SshKeyStoreImpl(UnreadableKeyStore(), UnreadableKeyStore()))
+            sshGitSync.clone(remote.uri, repoDir.toPath())
+            sshGitSync.commitEdit(ALICE, "Edit password for web/github.com/alice using editor.") { _, _ ->
+                EncryptedEdit("new ciphertext".toByteArray(), PersonIdent("Alice", "alice@example.com"))
+            }
+            setRemoteUrl("origin", "ssh://127.0.0.1:1/store.git")
+
+            val failure = runCatching { sshGitSync.push() }.exceptionOrNull()
+
+            assertEquals(SyncError.RecoveryFailure("git push origin failed. try syncing again."), failure)
         }
 
     private suspend fun edit(ciphertext: String) =
@@ -801,6 +824,26 @@ class GitSyncImplTest {
                 save()
             }
         }
+
+    private fun setRemoteUrl(
+        remoteName: String,
+        url: String,
+    ) = Git.open(repoDir).use { git ->
+        git.repository.config.apply {
+            setString("remote", remoteName, "url", url)
+            save()
+        }
+    }
+
+    private class UnreadableKeyStore : PlainCryptoStore {
+        override fun exists(): Boolean = true
+
+        override fun store(data: ByteArray) = Unit
+
+        override fun get(): ByteArray = throw KeyStoreException("the keystore is locked")
+
+        override fun delete() = Unit
+    }
 
     private fun head(directory: File): String = Git.open(directory).use { it.repository.resolve("HEAD").name }
 

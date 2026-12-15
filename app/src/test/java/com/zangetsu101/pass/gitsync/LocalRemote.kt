@@ -57,7 +57,6 @@ internal class LocalRemote(
             .close()
     }
 
-    /** A [GitSyncImpl] with no SSH key by default. It can reach only a local remote unless [sshKeyStore] has a key. */
     fun gitSync(
         clock: Clock = Clock.systemUTC(),
         repository: RepositoryLocation = ContextRepositoryLocation(context),

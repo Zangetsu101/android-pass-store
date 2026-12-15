@@ -8,7 +8,7 @@ import javax.inject.Inject
 
 /** Gives the directory of the local clone of the pass store. */
 fun interface RepositoryLocation {
-    suspend fun directory(): File
+    fun directory(): File
 }
 
 class ContextRepositoryLocation
@@ -16,7 +16,7 @@ class ContextRepositoryLocation
     constructor(
         @ApplicationContext private val context: Context,
     ) : RepositoryLocation {
-        override suspend fun directory(): File = File(context.filesDir, "repo")
+        override fun directory(): File = File(context.filesDir, "repo")
     }
 
 /** Deletes [folder] and all files in it. It throws when a file stays. */
