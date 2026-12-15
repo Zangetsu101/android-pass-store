@@ -11,7 +11,7 @@ class CredentialsParsingTest {
     private val uri = "otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
     @Test
-    fun `indented OTP lines are recognized removed and first wins`() {
+    fun `indented OTP Lines are found and removed, and the first one wins`() {
         val creds = parseCredentials(" \t $uri\nnotes: retained\n\totpauth://bad", "alice")
         assertTrue(creds.secret.isEmpty())
         assertEquals("notes: retained", creds.notes)
@@ -23,7 +23,7 @@ class CredentialsParsingTest {
     }
 
     @Test
-    fun `password plus OTP strips every URI and first wins`() {
+    fun `a Password + OTP Entry loses every OTP Line, and the first one wins`() {
         val creds = parseCredentials("password\r\n$uri\r\nurl: example.com\r\notpauth://bad\r\n", "alice")
         assertEquals("password", String(creds.secret))
         assertEquals("url: example.com", creds.notes)
@@ -32,7 +32,7 @@ class CredentialsParsingTest {
     }
 
     @Test
-    fun `OTP only has no password or notes`() {
+    fun `an OTP-only Entry has no password or notes`() {
         val creds = parseCredentials("$uri\n", "alice")
         assertTrue(creds.secret.isEmpty())
         assertEquals("", creds.notes)
@@ -40,7 +40,7 @@ class CredentialsParsingTest {
     }
 
     @Test
-    fun `invalid first URI wins and no note becomes password`() {
+    fun `an invalid first OTP Line wins, and no note becomes the password`() {
         val creds = parseCredentials("otpauth://bad\nnotes: retained\n$uri", "alice")
         assertTrue(creds.secret.isEmpty())
         assertEquals("notes: retained", creds.notes)
