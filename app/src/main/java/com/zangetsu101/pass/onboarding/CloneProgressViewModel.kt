@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.onboarding
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zangetsu101.pass.gitsync.GitSync
+import com.zangetsu101.pass.gitsync.RepositoryLocation
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.gitsync.deleteRepoFolder
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
@@ -13,7 +13,6 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,8 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.eclipse.jgit.lib.ProgressMonitor
-import java.nio.file.Path
-import java.nio.file.Paths
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed class LogEntry {
@@ -52,7 +50,7 @@ class CloneProgressViewModel
     @AssistedInject
     constructor(
         @Assisted val remoteUrl: String,
-        @ApplicationContext private val context: Context,
+        private val repository: RepositoryLocation,
         private val cryptoOperations: SshKeyStore,
         private val gitSync: GitSync,
         private val appPreferences: AppPreferences,
@@ -95,7 +93,7 @@ class CloneProgressViewModel
             cloneJob =
                 viewModelScope.launch {
                     try {
-                        val repoDir = Paths.get(context.filesDir.absolutePath, "repo")
+                        val repoDir = repository.directory()
                         val sshKeyPair =
                             if (remoteUrl.startsWith("git@") || remoteUrl.startsWith("ssh://")) {
                                 withContext(Dispatchers.IO) { cryptoOperations.getSshKey() }
@@ -133,7 +131,7 @@ class CloneProgressViewModel
                             }
 
                         deleteLeftOverRepoFolder(repoDir)
-                        gitSync.clone(remoteUrl, repoDir, sshKeyPair, monitor)
+                        gitSync.clone(remoteUrl, repoDir.toPath(), sshKeyPair, monitor)
                         appPreferences.setRemoteUrl(remoteUrl)
                         _state.update { it.copy(cloning = false, cloneComplete = true) }
                     } catch (e: CancellationException) {
@@ -152,7 +150,7 @@ class CloneProgressViewModel
         }
 
         /** JGit refuses to clone into a folder that is not empty. */
-        private suspend fun deleteLeftOverRepoFolder(repoDir: Path) {
-            withContext(Dispatchers.IO) { deleteRepoFolder(repoDir.toFile()) }
+        private suspend fun deleteLeftOverRepoFolder(repoDir: File) {
+            withContext(Dispatchers.IO) { deleteRepoFolder(repoDir) }
         }
     }

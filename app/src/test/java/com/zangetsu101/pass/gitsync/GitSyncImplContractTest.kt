@@ -2,7 +2,6 @@
 package com.zangetsu101.pass.gitsync
 
 import android.content.Context
-import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -33,7 +32,6 @@ class GitSyncImplContractTest : GitSyncContract() {
     @After
     fun tearDown() {
         try {
-            runBlocking { context.gitSyncDataStore.edit { it.clear() } }
             root.deleteRecursively()
         } finally {
             remote.close()

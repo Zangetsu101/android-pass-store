@@ -3,12 +3,9 @@ package com.zangetsu101.pass.gitsync
 
 import android.content.Context
 import android.util.Log
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.zangetsu101.pass.keymanagement.SshKeyPair
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
+import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,16 +65,7 @@ private val GITHUB_HOST_FINGERPRINTS =
         "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s", // rsa
     )
 
-internal val Context.gitSyncDataStore by preferencesDataStore("git_sync")
 private const val PUSH_REJECTED_MESSAGE = "the remote rejected the push. check that your ssh key has write access and try again."
-private val KEY_LAST_SYNC = longPreferencesKey("last_sync_epoch_ms")
-private val KEY_REMOTE_URL = stringPreferencesKey("remote_url")
-private val KEY_REPO_PATH = stringPreferencesKey("repo_path")
-
-internal suspend fun Context.repositoryDirectory(): File {
-    val path = gitSyncDataStore.data.first()[KEY_REPO_PATH]
-    return if (path != null) File(path) else File(filesDir, "repo")
-}
 
 @Singleton
 class GitSyncImpl
@@ -85,6 +73,8 @@ class GitSyncImpl
     constructor(
         @ApplicationContext private val context: Context,
         private val sshKeyStore: SshKeyStore,
+        private val repository: RepositoryLocation,
+        private val appPreferences: AppPreferences,
         private val clock: Clock,
     ) : GitSync {
         private val operations = Mutex()
@@ -121,11 +111,7 @@ class GitSyncImpl
                     }
                     cmd.call().close()
                     val now = now()
-                    context.gitSyncDataStore.edit {
-                        it[KEY_REMOTE_URL] = remoteUrl
-                        it[KEY_REPO_PATH] = localPath.toAbsolutePath().toString()
-                        it[KEY_LAST_SYNC] = now.toEpochMilli()
-                    }
+                    appPreferences.setLastSyncEpochMs(now.toEpochMilli())
                     state.value = SyncState(status = SyncStatus(lastSyncTime = now))
                     openRepo(localPath.toFile()).use { publishStatus(it) }
                 } catch (e: CancellationException) {
@@ -140,7 +126,7 @@ class GitSyncImpl
             withRepositoryLock {
                 state.update { it.copy(command = "git fetch", error = null, completed = false) }
                 try {
-                    openRepo(context.repositoryDirectory()).use { git ->
+                    openRepo(repository.directory()).use { git ->
                         try {
                             syncRepository(git)
                         } finally {
@@ -162,7 +148,7 @@ class GitSyncImpl
             val repo = git.repository
             val before = requireNotNull(repo.resolve(Constants.HEAD))
             val remote = remoteBranch(git)
-            val callback = remoteSshKey()?.let(::makeSshCallback)
+            val callback = remoteSshKey(git, remote)?.let(::makeSshCallback)
             state.update { it.copy(command = "git fetch ${remote.name}") }
             val fetch =
                 git
@@ -212,7 +198,7 @@ class GitSyncImpl
 
         override suspend fun syncStatus(): SyncStatus =
             withRepositoryLock {
-                val root = context.repositoryDirectory()
+                val root = repository.directory()
                 val status = if (File(root, ".git").exists()) openRepo(root).use { readStatus(it) } else SyncStatus()
                 state.update { it.copy(status = status) }
                 status
@@ -220,7 +206,7 @@ class GitSyncImpl
 
         override suspend fun discardUnpushed(expected: SyncStatus) {
             withRepositoryLock {
-                openRepo(context.repositoryDirectory()).use { git ->
+                openRepo(repository.directory()).use { git ->
                     val current = readStatus(git)
                     if (
                         state.value.error !is SyncError.Conflict || current != expected || current.upstreamCommit == null ||
@@ -318,7 +304,7 @@ class GitSyncImpl
         private suspend fun recordSyncTime(): Instant {
             val now = now()
             try {
-                context.gitSyncDataStore.edit { it[KEY_LAST_SYNC] = now.toEpochMilli() }
+                appPreferences.setLastSyncEpochMs(now.toEpochMilli())
             } catch (failure: IOException) {
                 Log.w("GitSync", "Could not save the sync time", failure)
             }
@@ -343,8 +329,8 @@ class GitSyncImpl
             val upstream = repo.resolve(remoteBranch(git).trackingRef)
             val lastSync =
                 state.value.status.lastSyncTime
-                    ?: context.gitSyncDataStore.data
-                        .first()[KEY_LAST_SYNC]
+                    ?: appPreferences.lastSyncEpochMs
+                        .first()
                         ?.let(Instant::ofEpochMilli)
             if (head == null || upstream == null) return SyncStatus(lastSync, head?.name)
             val unpushed =
@@ -464,7 +450,7 @@ class GitSyncImpl
             prepare: (root: File, originalCiphertext: ByteArray?) -> EntryChange,
         ): FileCommitInfo =
             withRepositoryLock {
-                val root = context.repositoryDirectory().canonicalFile
+                val root = repository.directory().canonicalFile
                 val file = File(root, path)
                 if (!path.endsWith(".gpg") || file != file.canonicalFile || !file.toPath().startsWith(root.toPath())) {
                     throw SyncError.EditRejected("invalid entry path")
@@ -553,14 +539,14 @@ class GitSyncImpl
 
         override suspend fun push() {
             withRepositoryLock {
-                openRepo(context.repositoryDirectory()).use { git ->
+                openRepo(repository.directory()).use { git ->
                     val remote = remoteBranch(git)
                     if (git.repository.resolve(remote.trackingRef) == git.repository.resolve(Constants.HEAD)) return@use
 
                     val command = "git push ${remote.name}"
                     state.update { it.copy(command = command) }
                     try {
-                        pushBranch(git, remote, remoteSshKey()?.let(::makeSshCallback))
+                        pushBranch(git, remote, remoteSshKey(git, remote)?.let(::makeSshCallback))
                         recordSyncTime()
                         state.update { it.copy(error = null) }
                     } catch (cancelled: CancellationException) {
@@ -619,8 +605,11 @@ class GitSyncImpl
             }
         }
 
-        private suspend fun remoteSshKey(): SshKeyPair? {
-            val url = context.gitSyncDataStore.data.first()[KEY_REMOTE_URL]
+        private fun remoteSshKey(
+            git: Git,
+            remote: RemoteBranch,
+        ): SshKeyPair? {
+            val url = git.repository.config.getString("remote", remote.name, "url")
             val isSsh = url?.startsWith("git@") == true || url?.startsWith("ssh://") == true
             return if (isSsh && sshKeyStore.exists()) sshKeyStore.getSshKey() else null
         }
@@ -716,7 +705,7 @@ class GitSyncImpl
 
         override suspend fun lastCommitForFile(repoRelativePath: String): FileCommitInfo? =
             withContext(Dispatchers.IO) {
-                val dir = context.repositoryDirectory()
+                val dir = repository.directory()
                 if (!dir.exists()) return@withContext null
                 runCatching {
                     openRepo(dir).use { git ->

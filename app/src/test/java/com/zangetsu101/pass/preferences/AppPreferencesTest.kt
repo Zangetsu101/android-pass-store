@@ -63,6 +63,7 @@ class AppPreferencesTest {
                     1_700_000_100_000L,
                     26112800L,
                     "{}",
+                    1_700_000_200_000L,
                 ),
                 prefs.snapshot(),
             )
@@ -129,6 +130,7 @@ class AppPreferencesTest {
         setUpdateChannel("nightly")
         setUpdateCheckResult(1_700_000_100_000L, "{}")
         setDismissedUpdateVersionCode(26112800)
+        setLastSyncEpochMs(1_700_000_200_000L)
     }
 
     private suspend fun AppPreferences.snapshot(): List<Any?> =
@@ -145,5 +147,6 @@ class AppPreferencesTest {
             lastUpdateCheckEpochMs.first(),
             dismissedUpdateVersionCode.first(),
             knownUpdateJson.first(),
+            lastSyncEpochMs.first(),
         )
 }

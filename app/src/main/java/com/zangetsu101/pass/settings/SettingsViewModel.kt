@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.settings
 
-import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zangetsu101.pass.autofill.AutofillHistory
 import com.zangetsu101.pass.gitsync.GitSync
+import com.zangetsu101.pass.gitsync.RepositoryLocation
 import com.zangetsu101.pass.gitsync.deleteRepoFolder
 import com.zangetsu101.pass.keymanagement.KeyManagement
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
@@ -14,7 +14,6 @@ import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +25,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Named
@@ -54,7 +52,7 @@ data class SettingsUiState(
 class SettingsViewModel
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
+        private val repository: RepositoryLocation,
         private val sessionOperations: SessionOperations,
         private val keyManagement: KeyManagement,
         private val gpgKeyOperations: GpgKeyStore,
@@ -134,7 +132,7 @@ class SettingsViewModel
                         val keysDeleted = tryStep("delete the keys") { withContext(ioDispatcher) { keyManagement.clearAllKeys() } }
                         val repoDeleted =
                             tryStep("delete the repo folder") {
-                                withContext(ioDispatcher) { deleteRepoFolder(File(context.filesDir, "repo")) }
+                                withContext(ioDispatcher) { deleteRepoFolder(repository.directory()) }
                             }
                         val historyCleared = tryStep("clear the Autofill History") { autofillHistory.clear() }
                         if (keysDeleted && repoDeleted && historyCleared) ClearResult.ALL_DELETED else ClearResult.SOME_DATA_LEFT

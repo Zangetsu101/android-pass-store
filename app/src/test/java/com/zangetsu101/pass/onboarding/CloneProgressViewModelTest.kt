@@ -2,16 +2,14 @@
 package com.zangetsu101.pass.onboarding
 
 import android.content.Context
-import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
+import com.zangetsu101.pass.gitsync.ContextRepositoryLocation
 import com.zangetsu101.pass.gitsync.LocalRemote
-import com.zangetsu101.pass.gitsync.gitSyncDataStore
 import com.zangetsu101.pass.testing.testAppPreferences
 import com.zangetsu101.pass.testing.testSshKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -51,7 +49,6 @@ class CloneProgressViewModelTest {
     @After
     fun teardown() {
         try {
-            runBlocking { context.gitSyncDataStore.edit { it.clear() } }
             File(context.filesDir, "repo").deleteRecursively()
         } finally {
             remote.close()
@@ -65,7 +62,14 @@ class CloneProgressViewModelTest {
             val preferences = testAppPreferences(tempFolder.root)
             val remoteUrl = remote.uri.removeSuffix("/")
 
-            val vm = CloneProgressViewModel(remoteUrl, context, testSshKeyStore(), remote.gitSync(), preferences)
+            val vm =
+                CloneProgressViewModel(
+                    remoteUrl,
+                    ContextRepositoryLocation(context),
+                    testSshKeyStore(),
+                    remote.gitSync(preferences = preferences),
+                    preferences,
+                )
             val state = vm.state.first { !it.cloning }
 
             assertTrue(state.cloneComplete)
@@ -94,7 +98,14 @@ class CloneProgressViewModelTest {
         runTest(testDispatcher) {
             File(context.filesDir, "repo/old/github.com/bob.gpg").apply { parentFile?.mkdirs() }.writeText("old ciphertext")
 
-            val vm = CloneProgressViewModel(remote.uri, context, testSshKeyStore(), remote.gitSync(), testAppPreferences(tempFolder.root))
+            val vm =
+                CloneProgressViewModel(
+                    remote.uri,
+                    ContextRepositoryLocation(context),
+                    testSshKeyStore(),
+                    remote.gitSync(),
+                    testAppPreferences(tempFolder.root),
+                )
             val state = vm.state.first { !it.cloning }
 
             assertNull(state.cloneError)
@@ -112,7 +123,13 @@ class CloneProgressViewModelTest {
             assumeFalse("file permissions have no effect for root", locked.canWrite())
             try {
                 val vm =
-                    CloneProgressViewModel(remote.uri, context, testSshKeyStore(), remote.gitSync(), testAppPreferences(tempFolder.root))
+                    CloneProgressViewModel(
+                        remote.uri,
+                        ContextRepositoryLocation(context),
+                        testSshKeyStore(),
+                        remote.gitSync(),
+                        testAppPreferences(tempFolder.root),
+                    )
                 val state = vm.state.first { !it.cloning }
 
                 assertFalse(state.cloneComplete)
@@ -128,7 +145,15 @@ class CloneProgressViewModelTest {
         runTest(testDispatcher) {
             val missingUrl = File(context.filesDir, "missing").toURI().toString()
 
-            val vm = CloneProgressViewModel(missingUrl, context, testSshKeyStore(), remote.gitSync(), testAppPreferences(tempFolder.root))
+            val preferences = testAppPreferences(tempFolder.root)
+            val vm =
+                CloneProgressViewModel(
+                    missingUrl,
+                    ContextRepositoryLocation(context),
+                    testSshKeyStore(),
+                    remote.gitSync(preferences = preferences),
+                    preferences,
+                )
             val state = vm.state.first { !it.cloning }
 
             assertFalse(state.cloneComplete)
