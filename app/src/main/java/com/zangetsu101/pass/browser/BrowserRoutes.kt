@@ -24,7 +24,6 @@ import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
-import com.zangetsu101.pass.passstore.SavedEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,7 +76,6 @@ fun EntryDetailRoute(
 ) {
     val lookup: EntryDetailLookupViewModel = hiltViewModel()
     val context = LocalContext.current
-    val sessionState by lookup.sessionState.collectAsState()
     val entry = remember(entryPath) { lookup.findEntry(entryPath) }
     if (entry == null) {
         LaunchedEffect(Unit) {
@@ -86,32 +84,26 @@ fun EntryDetailRoute(
         }
         return
     }
-    val viewModel =
-        hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
-            creationCallback = { factory -> factory.create(entry) },
-        )
-    EntryDetailScreen(
-        viewModel = viewModel,
+    EntryDetailRoute(
+        entry = entry,
         onBack = onBack,
-        sessionActive = sessionState is SessionState.Active,
         onSessionRequired = onSessionRequired,
     )
 }
 
 @Composable
-internal fun SavedEntryDetailRoute(
+internal fun EntryDetailRoute(
     entry: PassEntry,
-    saved: SavedEntry?,
-    viewModelKey: String,
     onBack: () -> Unit,
     onSessionRequired: () -> Unit,
+    viewModelKey: String? = null,
 ) {
     val lookup: EntryDetailLookupViewModel = hiltViewModel()
     val sessionState by lookup.sessionState.collectAsState()
     val viewModel =
         hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
             key = viewModelKey,
-            creationCallback = { factory -> factory.create(entry).apply { saved?.let(::showSavedEntry) } },
+            creationCallback = { factory -> factory.create(entry) },
         )
     EntryDetailScreen(
         viewModel = viewModel,

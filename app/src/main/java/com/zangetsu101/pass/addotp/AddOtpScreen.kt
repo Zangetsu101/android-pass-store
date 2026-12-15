@@ -44,6 +44,7 @@ import com.zangetsu101.pass.browser.editor.EditorTopBar
 import com.zangetsu101.pass.browser.editor.SaveFooter
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.browser.platform.OnResumedChanged
+import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.otp.OtpLabel
 import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.ui.components.PassPrimaryButton
@@ -63,7 +64,7 @@ internal fun AddOtpForm(
     val clipboardTimeoutSeconds by viewModel.clipboardTimeoutSeconds.collectAsState()
     BackHandler(enabled = !form.saving, onBack = onClose)
     OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
-    val unlock = form.shownUnlock
+    val unlock = form.unlock
     val existing = form.target as? OtpTarget.Existing
     form.replaceToConfirm?.let { replaced ->
         ConfirmReplaceDialog(form.path, replaced, onConfirm = viewModel::confirmReplace, onCancel = viewModel::cancelReplace)
@@ -82,9 +83,9 @@ internal fun AddOtpForm(
                 if (existing != null) {
                     Spacer(Modifier.height(20.dp))
                     when (unlock) {
-                        is TargetUnlock.Decrypted -> {
+                        is UnlockState.Decrypted -> {
                             DecryptedContent(
-                                unlock = unlock.view,
+                                unlock = unlock,
                                 entry = existing.entry,
                                 clipboardTimeoutSeconds = clipboardTimeoutSeconds,
                                 actions =
@@ -97,7 +98,7 @@ internal fun AddOtpForm(
                             ) { form.replacedOtp?.let { ReplacedOtpRow(it) } }
                         }
 
-                        is TargetUnlock.Failed -> {
+                        is UnlockState.Failed -> {
                             ErrorMessage(unlock.message)
                         }
 
@@ -109,11 +110,11 @@ internal fun AddOtpForm(
                     }
                 }
             }
-            if (existing != null && unlock !is TargetUnlock.Decrypted) {
+            if (existing != null && unlock !is UnlockState.Decrypted) {
                 PassPrimaryButton(
                     onClick = { viewModel.decrypt(unlocker) },
                     label = "decrypt",
-                    enabled = unlock !is TargetUnlock.Decrypting,
+                    enabled = unlock !is UnlockState.Decrypting,
                     modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 24.dp),
                 )
             } else {
