@@ -75,6 +75,32 @@ class CardFieldTest {
     }
 
     @Test
+    fun `a hint that is not a card field falls back to the chrome field type`() {
+        assertEquals(
+            CardField.Number,
+            classifyCardField(arrayOf("username"), listOf("computed-autofill-hints" to "CREDIT_CARD_NUMBER")),
+        )
+    }
+
+    @Test
+    fun `a card hint wins over the chrome field type`() {
+        assertEquals(
+            CardField.SecurityCode,
+            classifyCardField(arrayOf("cc-csc"), listOf("computed-autofill-hints" to "CREDIT_CARD_NUMBER")),
+        )
+    }
+
+    @Test
+    fun `the server chrome field type wins over the heuristic type`() {
+        val attrs =
+            listOf(
+                "ua-autofill-hints" to "CREDIT_CARD_NAME_FULL",
+                "crowdsourcing-autofill-hints" to "CREDIT_CARD_NUMBER",
+            )
+        assertEquals(CardField.Number, classifyCardField(null, attrs))
+    }
+
+    @Test
     fun `non-card fields are not classified`() {
         assertNull(classifyCardField(null, null))
         assertNull(classifyCardField(arrayOf("username"), null))
@@ -112,6 +138,8 @@ class CardYearDigitsTest {
     fun `unknown year length gives null`() {
         assertNull(cardYearDigits(null))
         assertNull(cardYearDigits(emptyList()))
+        assertNull(cardYearDigits(listOf("maxlength" to "3")))
+        assertNull(cardYearDigits(listOf("maxlength" to "6")))
         assertNull(cardYearDigits(listOf("maxlength" to "20")))
         assertNull(cardYearDigits(listOf("maxlength" to "x")))
     }
@@ -123,6 +151,7 @@ class CardExpiryTest {
         assertEquals(CardExpiry("12", "2027"), parseCardExpiry("12/27"))
         assertEquals(CardExpiry("12", "2027"), parseCardExpiry("12/2027"))
         assertEquals(CardExpiry("03", "2027"), parseCardExpiry("3/27"))
+        assertEquals(CardExpiry("01", "2027"), parseCardExpiry("01/27"))
         assertEquals(CardExpiry("03", "2027"), parseCardExpiry(" 03 - 2027 "))
     }
 

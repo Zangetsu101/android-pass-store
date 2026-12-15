@@ -26,9 +26,10 @@ class GpgImportReaderImplTest {
     }
 
     @Test
-    fun `armor with malformed bytes throws Malformed`() {
-        assertThrows<KeyImportError.Malformed> {
-            importReader.armor("garbage bytes".toByteArray())
-        }
+    fun `armor rejects a public key ring as Malformed`() {
+        val key = PGPainless.getInstance().generateKey().modernKeyRing("Test <test@example.com>")
+        val publicOnly = key.pgpPublicKeyRing.encoded
+
+        assertThrows<KeyImportError.Malformed> { importReader.armor(publicOnly) }
     }
 }

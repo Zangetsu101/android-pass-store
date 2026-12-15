@@ -121,6 +121,46 @@ class AutofillHistoryTest {
         }
 
     @Test
+    fun `login suggestions leave out Card Entries`() =
+        testScope.runTest {
+            val alice = entry("example.com/alice")
+            val matches = listOf(visa, alice)
+
+            assertEquals(listOf(alice), history.suggestLogins("web:example.com", "example.com", matches, matches))
+        }
+
+    @Test
+    fun `the login for the Fill Target wins over the login for the legacy Fill Target`() =
+        testScope.runTest {
+            val alice = entry("example.com/alice")
+            val bob = entry("example.com/bob")
+            val carol = entry("example.com/carol")
+            val matches = listOf(alice, bob, carol)
+            history.record("example.com", carol)
+            history.record("web:example.com", bob)
+
+            assertEquals(listOf(bob, alice, carol), history.suggestLogins("web:example.com", "example.com", matches, matches))
+        }
+
+    @Test
+    fun `login suggestions keep the matches without Card Entries when the read of the Autofill History fails`() =
+        testScope.runTest {
+            val broken = AutofillHistory(FailingWriteStore(flow { error("broken store") }))
+            val alice = entry("example.com/alice")
+
+            assertEquals(listOf(alice), broken.suggestLogins("web:example.com", "example.com", listOf(visa, alice), listOf(alice)))
+        }
+
+    @Test
+    fun `login suggestions keep the matches without Card Entries when the read of the Autofill History does not finish`() =
+        testScope.runTest {
+            val stuck = AutofillHistory(FailingWriteStore(flow { awaitCancellation() }))
+            val alice = entry("example.com/alice")
+
+            assertEquals(listOf(alice), stuck.suggestLogins("web:example.com", "example.com", listOf(visa, alice), listOf(alice)))
+        }
+
+    @Test
     fun `a login and a card on the same target are remembered separately`() =
         testScope.runTest {
             val alice = entry("amazon.com/alice")
