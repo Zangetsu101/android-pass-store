@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zangetsu101.pass.gitsync.GitSync
 import com.zangetsu101.pass.gitsync.SyncError
+import com.zangetsu101.pass.gitsync.deleteRepoFolder
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.eclipse.jgit.lib.ProgressMonitor
+import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -130,6 +132,7 @@ class CloneProgressViewModel
                                 override fun showDuration(enabled: Boolean) {}
                             }
 
+                        deleteLeftOverRepoFolder(repoDir)
                         gitSync.clone(remoteUrl, repoDir, sshKeyPair, monitor)
                         appPreferences.setRemoteUrl(remoteUrl)
                         _state.update { it.copy(cloning = false, cloneComplete = true) }
@@ -146,5 +149,10 @@ class CloneProgressViewModel
                         }
                     }
                 }
+        }
+
+        /** JGit refuses to clone into a folder that is not empty. */
+        private suspend fun deleteLeftOverRepoFolder(repoDir: Path) {
+            withContext(Dispatchers.IO) { deleteRepoFolder(repoDir.toFile()) }
         }
     }

@@ -21,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -86,6 +87,40 @@ class CloneProgressViewModelTest {
             assertEquals(LogEntry.Progress("receiving objects", 5, 5), progress[3])
             assertTrue(File(context.filesDir, "repo/web/github.com/alice.gpg").isFile)
             assertEquals(remoteUrl, preferences.remoteUrl.first())
+        }
+
+    @Test
+    fun `a clone replaces a repo folder that an earlier delete of the local store left`() =
+        runTest(testDispatcher) {
+            File(context.filesDir, "repo/old/github.com/bob.gpg").apply { parentFile?.mkdirs() }.writeText("old ciphertext")
+
+            val vm = CloneProgressViewModel(remote.uri, context, testSshKeyStore(), remote.gitSync(), testAppPreferences(tempFolder.root))
+            val state = vm.state.first { !it.cloning }
+
+            assertNull(state.cloneError)
+            assertTrue(state.cloneComplete)
+            assertTrue(File(context.filesDir, "repo/web/github.com/alice.gpg").isFile)
+            assertFalse(File(context.filesDir, "repo/old").exists())
+        }
+
+    @Test
+    fun `a clone does not start when the old repo folder cannot be deleted`() =
+        runTest(testDispatcher) {
+            val locked = File(context.filesDir, "repo/locked").apply { mkdirs() }
+            File(locked, "bob.gpg").writeText("old ciphertext")
+            locked.setWritable(false)
+            assumeFalse("file permissions have no effect for root", locked.canWrite())
+            try {
+                val vm =
+                    CloneProgressViewModel(remote.uri, context, testSshKeyStore(), remote.gitSync(), testAppPreferences(tempFolder.root))
+                val state = vm.state.first { !it.cloning }
+
+                assertFalse(state.cloneComplete)
+                assertEquals("could not delete the old repo folder", state.cloneError)
+                assertTrue(File(locked, "bob.gpg").isFile)
+            } finally {
+                locked.setWritable(true)
+            }
         }
 
     @Test

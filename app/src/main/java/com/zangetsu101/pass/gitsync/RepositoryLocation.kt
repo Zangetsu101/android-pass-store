@@ -18,3 +18,8 @@ class ContextRepositoryLocation
     ) : RepositoryLocation {
         override suspend fun directory(): File = context.repositoryDirectory()
     }
+
+/** Deletes [folder] and all files in it. It throws when a file stays. */
+internal fun deleteRepoFolder(folder: File) {
+    check(folder.deleteRecursively()) { "could not delete the old repo folder" }
+}
