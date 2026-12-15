@@ -17,6 +17,8 @@ the original line endings and final newline.
 
 **Generated Password**: A password that the app made with the generator, which the user did not change by hand after that. A commit for it uses the `pass generate` message.
 
+**Generator Default**: The settings that the generator uses until the user changes them. They are the same as the defaults of `pass generate`: the length is 25, and all four sets are on (upper case, lower case, digits and symbols). The symbols are the 32 ASCII characters in `[:punct:]`.
+
 **Note Field**: A line in the notes that matches `key: value`. The key is one word with no space before the colon. Entry detail shows each Note Field as a row with a copy button.
 
 **Username Line**: The first Note Field with the key `username`, `login` or `user`, in that order of keys.
