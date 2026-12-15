@@ -17,7 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.zangetsu101.pass.MainActivity
-import com.zangetsu101.pass.browser.SavedEntryDetailRoute
+import com.zangetsu101.pass.browser.EntryDetailRoute
 import com.zangetsu101.pass.browser.platform.EntryScreenHost
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.browser.unlock.UnlockState
@@ -125,7 +125,7 @@ private fun SavedEntryDetail(
         )
         return
     }
-    SavedEntryDetailRoute(
+    EntryDetailRoute(
         entry = state.entry,
         viewModelKey = "$flowKey-entry-detail-$generation",
         onBack = onClose,

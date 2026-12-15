@@ -372,6 +372,22 @@ class AddOtpViewModelTest {
         }
 
     @Test
+    fun `a paused screen hides the replace dialog and restores it on resume before the deadline`() =
+        addOtpTest {
+            store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
+            val vm = decrypted()
+            vm.save()
+            assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
+
+            vm.onLifecycleChanged(resumed = false)
+            assertNull(vm.form.replaceToConfirm)
+
+            elapsed = testScheduler.currentTime + 59_999
+            vm.onLifecycleChanged(resumed = true)
+            assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
+        }
+
+    @Test
     fun `a confirmation after the minute locks the form and saves nothing`() =
         addOtpTest {
             val old = "pw\notpauth://totp/GitHub:alice-old?secret=MY\n"

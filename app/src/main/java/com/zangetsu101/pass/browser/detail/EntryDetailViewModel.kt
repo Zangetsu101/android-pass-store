@@ -102,8 +102,14 @@ internal class EntryDetailViewModel
 
         private val clipboardTimeoutSeconds =
             appPreferences.clipboardTimeoutSeconds.stateIn(viewModelScope, SharingStarted.Eagerly, 45)
-        private val unlock = EntryUnlock(viewModelScope, clock, sessionOperations, clipboard, clipboardTimeoutSeconds)
         private val localState = MutableStateFlow(EntryDetailUiState(entry))
+        private val unlock =
+            EntryUnlock(viewModelScope, clock, sessionOperations, clipboard, clipboardTimeoutSeconds) {
+                clearOtpHint()
+                localState.update {
+                    if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
+                }
+            }
 
         val state: StateFlow<EntryDetailUiState> =
             combineState(localState, unlock.state) { detail, unlockState ->
@@ -131,16 +137,6 @@ internal class EntryDetailViewModel
                     localState.update { it.copy(clipboardTimeoutSeconds = seconds) }
                 }
             }
-            viewModelScope.launch {
-                unlock.state.collect { unlockState ->
-                    if (unlockState !is UnlockState.Decrypted && unlock.decrypted() == null) {
-                        clearOtpHint()
-                        localState.update {
-                            if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
-                        }
-                    }
-                }
-            }
         }
 
         fun onScreenEntered(unlocker: EntryUnlocker) {
@@ -158,13 +154,7 @@ internal class EntryDetailViewModel
             localState.update { it.copy(resumed = resumed) }
         }
 
-        fun lock() {
-            clearOtpHint()
-            unlock.lock()
-            localState.update {
-                if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
-            }
-        }
+        fun lock() = unlock.lock()
 
         fun authenticate(unlocker: EntryUnlocker) = unlock.decrypt(entry, unlocker)
 

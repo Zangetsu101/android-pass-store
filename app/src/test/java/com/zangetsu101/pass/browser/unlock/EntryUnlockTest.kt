@@ -28,9 +28,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -58,16 +58,19 @@ class EntryUnlockTest {
         digest: ByteArray = byteArrayOf(1, 2, 3),
     ) = DecryptedEntry(credentials, RawEntry(plaintext, digest))
 
-    private fun TestScope.createUnlock(resumed: Boolean = true) =
-        EntryUnlock(
-            scope = backgroundScope,
-            clock = clock,
-            sessionOperations = session,
-            clipboard = clipboard,
-            clipboardTimeoutSeconds = clipboardTimeout,
-        ).apply {
-            if (resumed) onLifecycleChanged(resumed = true)
-        }
+    private fun TestScope.createUnlock(
+        resumed: Boolean = true,
+        onLock: () -> Unit = {},
+    ) = EntryUnlock(
+        scope = backgroundScope,
+        clock = clock,
+        sessionOperations = session,
+        clipboard = clipboard,
+        clipboardTimeoutSeconds = clipboardTimeout,
+        onLock = onLock,
+    ).apply {
+        if (resumed) onLifecycleChanged(resumed = true)
+    }
 
     @Test
     fun `a successful decrypt holds the entry and carries its path`() =
@@ -80,6 +83,8 @@ class EntryUnlockTest {
             runCurrent()
 
             assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+            assertEquals("Decrypted(${entryA.path})", unlock.state.value.toString())
+            assertFalse("p4ssw0rd" in unlock.state.value.toString() || "private notes" in unlock.state.value.toString())
         }
 
     @Test
@@ -192,6 +197,74 @@ class EntryUnlockTest {
         }
 
     @Test
+    fun `a late decrypt failure after lock or switching entries is ignored`() =
+        runTest(testDispatcher) {
+            val failAfterLock = CompletableDeferred<Unit>()
+            val unlock = createUnlock()
+
+            unlock.decrypt(
+                entryA,
+                EntryUnlocker {
+                    withContext(NonCancellable) {
+                        failAfterLock.await()
+                        throw DecryptionError("stale error")
+                    }
+                },
+            )
+            runCurrent()
+            unlock.lock()
+            failAfterLock.complete(Unit)
+            runCurrent()
+            assertEquals(UnlockState.Idle, unlock.state.value)
+
+            val failAfterSwitch = CompletableDeferred<Unit>()
+            val resultB = CompletableDeferred<DecryptedEntry>()
+            unlock.decrypt(
+                entryA,
+                EntryUnlocker {
+                    withContext(NonCancellable) {
+                        failAfterSwitch.await()
+                        throw SessionError.NoActiveSession()
+                    }
+                },
+            )
+            runCurrent()
+            unlock.decrypt(entryB, EntryUnlocker { resultB.await() })
+            runCurrent()
+            failAfterSwitch.complete(Unit)
+            runCurrent()
+            assertEquals(UnlockState.Decrypting, unlock.state.value)
+        }
+
+    @Test
+    fun `onLock runs on explicit lock, session end, auto-lock, and deep-sleep resume`() =
+        runTest(testDispatcher) {
+            var locks = 0
+            elapsed = 0L
+            val unlock = createUnlock(onLock = { locks++ })
+            val unlocker = EntryUnlocker { decryptedEntry() }
+
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            unlock.lock()
+            assertEquals(1, locks)
+
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            session.endSession(EndReason.TIMEOUT)
+            runCurrent()
+            assertEquals(2, locks)
+
+            session.createSession("testpass")
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            unlock.onLifecycleChanged(resumed = false)
+            elapsed = 60_000L
+            unlock.onLifecycleChanged(resumed = true)
+            assertEquals(3, locks)
+        }
+
+    @Test
     fun `entry auto-locks sixty seconds after decryption without ending the session`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
@@ -297,7 +370,7 @@ class EntryUnlockTest {
             elapsed = 60_000L
             unlock.onLifecycleChanged(resumed = true)
 
-            assertTrue(states.all { it == UnlockState.Idle })
+            assertEquals(emptyList<UnlockState>(), states)
             assertEquals(UnlockState.Idle, unlock.state.value)
         }
 
@@ -358,12 +431,11 @@ class EntryUnlockTest {
             assertNull((unlock.state.value as UnlockState.Decrypted).copied)
         }
 
-    @ParameterizedTest(name = "{0} s timeout, {1} ms later -> cleared={2}")
-    @CsvSource("10, 9999, false", "10, 10000, true", "30, 29999, false", "30, 30000, true")
-    fun `copied mark clears when the clipboard timeout ends`(
+    @ParameterizedTest(name = "{0} s timeout, {1} ms later")
+    @CsvSource("10, 9999", "30, 29999")
+    fun `copied mark stays until the clipboard timeout ends`(
         timeoutSeconds: Int,
         elapsedMillis: Long,
-        cleared: Boolean,
     ) = runTest(testDispatcher) {
         clipboardTimeout.value = timeoutSeconds
         val unlock = createUnlock()
@@ -374,9 +446,79 @@ class EntryUnlockTest {
         advanceTimeBy(elapsedMillis)
         runCurrent()
 
-        val copied = (unlock.state.value as UnlockState.Decrypted).copied
-        assertEquals(if (cleared) null else Copied.Secret, copied)
+        assertEquals(Copied.Secret, (unlock.state.value as UnlockState.Decrypted).copied)
     }
+
+    @ParameterizedTest(name = "{0} s timeout, {1} ms later")
+    @CsvSource("10, 10000", "10, 10001", "30, 30000", "30, 30001")
+    fun `copied mark clears when the clipboard timeout ends`(
+        timeoutSeconds: Int,
+        elapsedMillis: Long,
+    ) = runTest(testDispatcher) {
+        clipboardTimeout.value = timeoutSeconds
+        val unlock = createUnlock()
+        unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+        runCurrent()
+
+        unlock.copySecret("password")
+        advanceTimeBy(elapsedMillis)
+        runCurrent()
+
+        assertNull((unlock.state.value as UnlockState.Decrypted).copied)
+    }
+
+    @Test
+    fun `clearCopied removes the copied mark immediately and cancels its timer`() =
+        runTest(testDispatcher) {
+            clipboardTimeout.value = 10
+            val unlock = createUnlock()
+            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            runCurrent()
+
+            unlock.copySecret("password")
+            assertEquals(Copied.Secret, (unlock.state.value as UnlockState.Decrypted).copied)
+            advanceTimeBy(5_000)
+
+            unlock.clearCopied()
+            assertNull((unlock.state.value as UnlockState.Decrypted).copied)
+
+            unlock.copySecret("password")
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(Copied.Secret, (unlock.state.value as UnlockState.Decrypted).copied)
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertNull((unlock.state.value as UnlockState.Decrypted).copied)
+        }
+
+    @Test
+    fun `decrypting an already unlocked entry skips before the deadline and re-decrypts at it`() =
+        runTest(testDispatcher) {
+            var calls = 0
+            val unlocker =
+                EntryUnlocker {
+                    calls++
+                    decryptedEntry()
+                }
+            elapsed = 0L
+            val unlock = createUnlock()
+
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            assertEquals(1, calls)
+
+            elapsed = 59_999L
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            assertEquals(1, calls)
+
+            elapsed = 60_000L
+            unlock.decrypt(entryA, unlocker)
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+        }
 
     @Test
     fun `empty secret copies nothing and actions after the deadline lock without copying`() =
@@ -408,7 +550,10 @@ class EntryUnlockTest {
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
-            assertNotNull(unlock.editSource())
+            val source = checkNotNull(unlock.editSource())
+            assertEquals("p4ssw0rd", source.entry.secret)
+            assertEquals("private notes\nusername: alice\npin: 4821\ncvv: 123", source.entry.notes)
+            assertArrayEquals(byteArrayOf(1, 2, 3), source.ciphertextDigest)
 
             unlock.lock()
             assertNull(unlock.editSource())

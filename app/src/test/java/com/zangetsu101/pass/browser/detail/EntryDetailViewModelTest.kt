@@ -28,8 +28,10 @@ import com.zangetsu101.pass.testing.testPassStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -38,6 +40,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -126,7 +129,6 @@ class EntryDetailViewModelTest {
         runCurrent()
     }
 
-    /** Opens the entry, saves [notes] in the editor, and returns to the decrypted entry. */
     private suspend fun TestScope.saved(
         plaintext: String = LOGIN,
         notes: String,
@@ -223,7 +225,7 @@ class EntryDetailViewModelTest {
         }
 
     @Test
-    fun `the end of the OTP hint keeps a later copied mark`() =
+    fun `copying secret or field clears the OTP copied mark immediately and copying OTP clears the secret mark`() =
         detailTest {
             givenOtpEntry()
             val vm = createViewModel()
@@ -231,12 +233,49 @@ class EntryDetailViewModelTest {
             runCurrent()
 
             vm.copyOtp()
+            assertTrue(vm.state.value.otpCopied)
             vm.copySecret()
+            assertFalse(vm.state.value.otpCopied)
+            assertEquals(Copied.Secret, vm.decrypted.copied)
             advanceTimeBy(1501)
             runCurrent()
-
             assertEquals(Copied.Secret, vm.decrypted.copied)
+
+            vm.copyOtp()
+            assertTrue(vm.state.value.otpCopied)
+            assertNull(vm.decrypted.copied)
+
+            vm.lock()
+            vm.authenticate(unlocker)
+            runCurrent()
             assertFalse(vm.state.value.otpCopied)
+
+            vm.copyOtp()
+            vm.copyField(0)
+            assertFalse(vm.state.value.otpCopied)
+            assertEquals(Copied.Field(0), vm.decrypted.copied)
+        }
+
+    @Test
+    fun `collecting state emits local and unlock updates without leaking a decrypted entry after deep sleep`() =
+        detailTest {
+            var elapsed = 0L
+            clock.elapsed = { elapsed }
+            unlockAnswer = { fakeDecrypted() }
+            val vm = createViewModel()
+            val states = mutableListOf<EntryDetailUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { states += it } }
+
+            vm.authenticate(unlocker)
+            runCurrent()
+            vm.onLifecycleChanged(resumed = false)
+            states.clear()
+
+            elapsed = 60_000L
+            vm.onLifecycleChanged(resumed = true)
+
+            assertEquals(listOf(true), states.map { it.resumed })
+            assertEquals(listOf<UnlockState>(UnlockState.Idle), states.map { it.unlockState })
         }
 
     @Test
@@ -277,6 +316,11 @@ class EntryDetailViewModelTest {
             assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
             assertTrue(store.exists(LOGIN_PATH))
             assertEquals(emptyList<String>(), store.git.messages)
+
+            session.createSession("testpass")
+            vm.authenticate(unlocker)
+            runCurrent()
+            assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
         }
 
     @Test

@@ -27,16 +27,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * Owns one Unlocked Entry: decryption, Auto-lock, pause hiding, reveal and copy actions, and write source.
- * Reveal and copy actions never extend the Auto-lock deadline.
- */
 internal class EntryUnlock(
     private val scope: CoroutineScope,
     private val clock: BrowserClock,
     private val sessionOperations: SessionOperations,
     private val clipboard: SecretClipboard,
     private val clipboardTimeoutSeconds: StateFlow<Int>,
+    private val onLock: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<UnlockState>(UnlockState.Idle)
     val state: StateFlow<UnlockState> = _state.asStateFlow()
@@ -105,6 +102,7 @@ internal class EntryUnlock(
     fun lock() {
         forget()
         held = UnlockState.Idle
+        onLock()
         publish()
     }
 
@@ -112,6 +110,7 @@ internal class EntryUnlock(
         if (autoLock.isExpired) {
             forget()
             held = UnlockState.Idle
+            onLock()
         }
         this.resumed = resumed
         publish()

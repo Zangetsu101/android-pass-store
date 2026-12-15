@@ -74,7 +74,6 @@ internal sealed interface AddOtpUiState {
         val replacedOtp: OtpLabel?
             get() = decrypted?.credentials?.otp?.let { it.label ?: OtpLabel.None }
 
-        /** The old OTP Line while the replace dialog is open. It is null while the screen is paused or locked. */
         val replaceToConfirm: OtpLabel?
             get() = if (confirmingReplace) replacedOtp else null
 
@@ -144,8 +143,11 @@ internal class AddOtpViewModel
                 .stateIn(viewModelScope, SharingStarted.Eagerly, EntryPathOptions(emptyList(), emptySet()))
         val clipboardTimeoutSeconds = preferences.clipboardTimeoutSeconds.stateIn(viewModelScope, SharingStarted.Eagerly, 45)
 
-        private val unlock = EntryUnlock(viewModelScope, clock, sessionOperations, clipboard, clipboardTimeoutSeconds)
         private val localState = MutableStateFlow<AddOtpUiState>(AddOtpUiState.Loading)
+        private val unlock =
+            EntryUnlock(viewModelScope, clock, sessionOperations, clipboard, clipboardTimeoutSeconds) {
+                updateForm { if (it.confirmingReplace) it.copy(confirmingReplace = false) else it }
+            }
         val state: StateFlow<AddOtpUiState> =
             combineState(localState, unlock.state) { ui, unlockState ->
                 if (ui is AddOtpUiState.Form) {
@@ -163,13 +165,6 @@ internal class AddOtpViewModel
 
         init {
             viewModelScope.launch { start() }
-            viewModelScope.launch {
-                unlock.state.collect { unlockState ->
-                    if (unlockState !is UnlockState.Decrypted && unlock.decrypted() == null) {
-                        updateForm { if (it.confirmingReplace) it.copy(confirmingReplace = false) else it }
-                    }
-                }
-            }
             viewModelScope.launch {
                 passStore.index.collect { updateForm { it.copy(target = targetFor(it.path)) } }
             }
@@ -225,7 +220,6 @@ internal class AddOtpViewModel
                     path = value,
                     target = target,
                     otherMatches = otherMatches(value),
-                    confirmingReplace = if (keepUnlock) it.confirmingReplace else false,
                     error = null,
                 )
             }
