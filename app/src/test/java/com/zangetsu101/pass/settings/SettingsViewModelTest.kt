@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.settings
 
-import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -11,6 +10,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zangetsu101.pass.autofill.AutofillHistory
+import com.zangetsu101.pass.gitsync.RepositoryLocation
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.gitsync.SyncStatus
 import com.zangetsu101.pass.keymanagement.KeyManager
@@ -29,7 +29,6 @@ import com.zangetsu101.pass.testing.foregroundScope
 import com.zangetsu101.pass.testing.testAppPreferences
 import com.zangetsu101.pass.testing.testSshKeyStore
 import io.mockk.every
-import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.Dispatchers
@@ -106,11 +105,9 @@ class SettingsViewModelTest {
                     ) { File(tempDir, "autofill_history.preferences_pb") },
             )
 
-        private val context = mockk<Context> { every { filesDir } returns this@Screen.filesDir }
-
         fun open() =
             SettingsViewModel(
-                context = context,
+                repository = RepositoryLocation { File(filesDir, "repo") },
                 sessionOperations = session,
                 keyManagement = KeyManager(session, brokenKeyStores.toSet() + gpgKeyStore + sshKeyStore),
                 gpgKeyOperations = gpgKeyStore,
@@ -298,6 +295,7 @@ class SettingsViewModelTest {
             assertTrue(File(screen.filesDir, "other.txt").exists())
             assertEquals("", screen.preferences.remoteUrl.first())
             assertEquals(5, screen.preferences.sessionTimeoutMinutes.first())
+            assertEquals(null, screen.preferences.lastSyncEpochMs.first())
             assertEquals(SessionState.Inactive(EndReason.MANUAL), screen.session.sessionState.value)
         }
 
@@ -452,6 +450,7 @@ class SettingsViewModelTest {
         if (withPreferences) {
             preferences.setRemoteUrl("git@github.com:alice/pass.git")
             preferences.setSessionTimeout(15)
+            preferences.setLastSyncEpochMs(1_700_000_000_000L)
         }
     }
 

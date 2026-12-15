@@ -41,6 +41,9 @@ class AppPreferences
         /** The release that the last update check found, as JSON. Null when no update is known. */
         val knownUpdateJson: Flow<String?> = store.data.map { it[KEY_KNOWN_UPDATE] }
 
+        /** The time of the last clone, sync, or push, in epoch milliseconds. Null when never synced. */
+        val lastSyncEpochMs: Flow<Long?> = store.data.map { it[KEY_LAST_SYNC] }
+
         suspend fun setRemoteUrl(url: String) = store.edit { it[KEY_REMOTE_URL] = url }
 
         suspend fun clearRemoteUrl() = store.edit { it.remove(KEY_REMOTE_URL) }
@@ -78,6 +81,8 @@ class AppPreferences
 
         suspend fun setDismissedUpdateVersionCode(versionCode: Long) = store.edit { it[KEY_DISMISSED_UPDATE] = versionCode }
 
+        suspend fun setLastSyncEpochMs(epochMs: Long) = store.edit { it[KEY_LAST_SYNC] = epochMs }
+
         suspend fun clearAll() = store.edit { it.clear() }
 
         companion object {
@@ -93,5 +98,6 @@ class AppPreferences
             private val KEY_LAST_UPDATE_CHECK = longPreferencesKey("last_update_check_epoch_ms")
             private val KEY_DISMISSED_UPDATE = longPreferencesKey("dismissed_update_version_code")
             private val KEY_KNOWN_UPDATE = stringPreferencesKey("known_update_release")
+            private val KEY_LAST_SYNC = longPreferencesKey("last_sync_epoch_ms")
         }
     }

@@ -2,10 +2,17 @@
 package com.zangetsu101.pass.gitsync
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
 import com.zangetsu101.pass.keymanagement.ssh.SshKeyStoreImpl
+import com.zangetsu101.pass.preferences.AppPreferences
 import com.zangetsu101.pass.testing.InMemoryCryptoStore
 import io.mockk.every
 import io.mockk.spyk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.storage.file.FileBasedConfig
 import org.eclipse.jgit.transport.RefSpec
@@ -24,6 +31,12 @@ internal class LocalRemote(
 ) {
     private val originalSystemReader = SystemReader.getInstance()
     private val forks = mutableListOf<LocalRemote>()
+    private val prefsDir: File = Files.createTempDirectory("git_sync_prefs").toFile()
+    private val prefsScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    val preferences: AppPreferences =
+        AppPreferences(
+            PreferenceDataStoreFactory.create(scope = prefsScope) { File(prefsDir, "app_prefs.preferences_pb") },
+        )
     val directory: File = Files.createTempDirectory("bare_repo").toFile()
     val uri: String get() = directory.toURI().toString()
 
@@ -44,9 +57,13 @@ internal class LocalRemote(
             .close()
     }
 
-    /** A [GitSyncImpl] with no SSH key. It can reach only a local remote. */
-    fun gitSync(clock: Clock = Clock.systemUTC()) =
-        GitSyncImpl(context, SshKeyStoreImpl(InMemoryCryptoStore(), InMemoryCryptoStore()), clock)
+    /** A [GitSyncImpl] with no SSH key by default. It can reach only a local remote unless [sshKeyStore] has a key. */
+    fun gitSync(
+        clock: Clock = Clock.systemUTC(),
+        repository: RepositoryLocation = ContextRepositoryLocation(context),
+        preferences: AppPreferences = this.preferences,
+        sshKeyStore: SshKeyStore = SshKeyStoreImpl(InMemoryCryptoStore(), InMemoryCryptoStore()),
+    ) = GitSyncImpl(context, sshKeyStore, repository, preferences, clock)
 
     /** Commits [content] at [path] from another clone and pushes it. */
     fun publish(
@@ -126,6 +143,8 @@ internal class LocalRemote(
 
     fun close() {
         forks.asReversed().forEach(LocalRemote::close)
+        prefsScope.cancel()
+        prefsDir.deleteRecursively()
         directory.deleteRecursively()
         SystemReader.setInstance(originalSystemReader)
     }

@@ -2,11 +2,12 @@
 package com.zangetsu101.pass.gitsync
 
 import android.content.Context
-import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import com.sun.net.httpserver.HttpServer
 import com.zangetsu101.pass.decryption.ciphertextDigest
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
+import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
+import com.zangetsu101.pass.keymanagement.ssh.SshKeyStoreImpl
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassStoreImpl
 import com.zangetsu101.pass.testing.InMemoryCryptoStore
@@ -16,7 +17,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.api.RebaseResult
@@ -62,7 +62,6 @@ class GitSyncImplTest {
     @After
     fun teardown() {
         try {
-            runBlocking { context.gitSyncDataStore.edit { it.clear() } }
             repoDir.deleteRecursively()
             File(context.filesDir, "custom-repo").deleteRecursively()
         } finally {
@@ -125,19 +124,21 @@ class GitSyncImplTest {
         }
 
     @Test
-    fun `a clone at a custom path is the root for edits and for the index`() =
+    fun `an injected repository location is the root for edits and for the index`() =
         runTest {
             val customDir = File(context.filesDir, "custom-repo")
-            gitSync.clone(remote.uri, customDir.toPath())
+            val customLocation = RepositoryLocation { customDir }
+            val customSync = remote.gitSync(clock, repository = customLocation)
+            customSync.clone(remote.uri, customDir.toPath())
             var editRoot: File? = null
 
-            gitSync.commitEdit(ALICE, "Edit password for web/github.com/alice using editor.") { root, _ ->
+            customSync.commitEdit(ALICE, "Edit password for web/github.com/alice using editor.") { root, _ ->
                 editRoot = root
                 EncryptedEdit("new ciphertext".toByteArray(), PersonIdent("Alice", "alice@example.com"))
             }
 
             assertEquals(customDir, editRoot)
-            val indexedEntry = PassStoreImpl(ContextRepositoryLocation(context), Dispatchers.IO).buildIndex().single { it.path == ALICE }
+            val indexedEntry = PassStoreImpl(customLocation, Dispatchers.IO).buildIndex().single { it.path == ALICE }
             assertEquals(File(customDir, ALICE), indexedEntry.encryptedFile)
         }
 
@@ -735,6 +736,42 @@ class GitSyncImplTest {
     fun `status without a clone is empty`() =
         runTest {
             assertEquals(SyncStatus(), gitSync.syncStatus())
+        }
+
+    @Test
+    fun `clearing app preferences forgets the persisted last sync time`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+
+            remote.preferences.clearAll()
+
+            assertEquals(null, remote.gitSync(clock).syncStatus().lastSyncTime)
+        }
+
+    @Test
+    fun `sync loads the ssh key when the git config remote url uses ssh`() =
+        runTest {
+            val realKeyStore = SshKeyStoreImpl(InMemoryCryptoStore(), InMemoryCryptoStore()).apply { generateSshKey() }
+            var keyLoaded = false
+            val trackingKeyStore =
+                object : SshKeyStore by realKeyStore {
+                    override fun getSshKey() = realKeyStore.getSshKey().also { keyLoaded = true }
+                }
+            val sshGitSync = remote.gitSync(clock, sshKeyStore = trackingKeyStore)
+            sshGitSync.clone(remote.uri, repoDir.toPath())
+
+            sshGitSync.sync()
+            assertFalse(keyLoaded)
+
+            Git.open(repoDir).use { git ->
+                git.repository.config.apply {
+                    setString("remote", "origin", "url", "ssh://127.0.0.1:1/store.git")
+                    save()
+                }
+            }
+            runCatching { sshGitSync.sync() }
+
+            assertTrue(keyLoaded)
         }
 
     private suspend fun edit(ciphertext: String) =

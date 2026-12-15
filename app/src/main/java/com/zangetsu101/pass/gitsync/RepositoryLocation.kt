@@ -16,7 +16,7 @@ class ContextRepositoryLocation
     constructor(
         @ApplicationContext private val context: Context,
     ) : RepositoryLocation {
-        override suspend fun directory(): File = context.repositoryDirectory()
+        override suspend fun directory(): File = File(context.filesDir, "repo")
     }
 
 /** Deletes [folder] and all files in it. It throws when a file stays. */
