@@ -13,7 +13,6 @@ import java.io.File
 class OtpPathsTest {
     @TempDir lateinit var root: File
 
-    /** The entries that the real index makes from files at [paths]. */
     private fun index(vararg paths: String): List<PassEntry> {
         paths.forEach { File(root, "$it.gpg").apply { parentFile?.mkdirs() }.writeText("ciphertext") }
         return runBlocking { PassStoreImpl({ root }, Dispatchers.Unconfined).buildIndex() }
@@ -69,7 +68,22 @@ class OtpPathsTest {
     }
 
     @Test
-    fun `a new entry goes to otp, the issuer slug and the account`() {
+    fun `the issuer and the account ignore case`() {
+        val entries = index("dev/GitHub.com/Aaron", "dev/GitHub.com/Alice")
+        assertEquals(
+            listOf("dev/GitHub.com/Alice", "dev/GitHub.com/Aaron"),
+            otpTargetMatches(OtpLabel("GITHUB", "ALICE@corp.com"), entries),
+        )
+    }
+
+    @Test
+    fun `a file name with no dot is not a Flat Store site`() {
+        val entries = index("notes/proton", "proton")
+        assertEquals(emptyList<String>(), otpTargetMatches(OtpLabel("Proton", "alice"), entries))
+    }
+
+    @Test
+    fun `a new OTP-only Entry goes to otp, the issuer slug and the account`() {
         assertEquals("otp/github/alice", defaultOtpPath(OtpLabel("GitHub", "alice")))
         assertEquals("otp/amazon-web-services/alice@corp.com", defaultOtpPath(OtpLabel("Amazon Web Services", "alice@corp.com")))
         assertEquals("otp/alice", defaultOtpPath(OtpLabel(null, "alice")))
@@ -80,7 +94,7 @@ class OtpPathsTest {
     }
 
     @Test
-    fun `the issuer folder of a new entry has no dot, so autofill does not read it as a site`() {
+    fun `the issuer folder of a new OTP-only Entry has no dot, so autofill does not read it as a site`() {
         assertEquals("otp/example-com/alice", defaultOtpPath(OtpLabel("example.com", "alice")))
     }
 }

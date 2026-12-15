@@ -22,6 +22,8 @@ class CardNumberTest {
         assertEquals("4111 11", groupCardNumber("411111"))
         assertEquals("4111 1111 1111 1111 111", groupCardNumber("4111111111111111111"))
         assertEquals("3782 822463 10005", groupCardNumber("378282246310005"))
+        assertEquals("3400 000000 00009", groupCardNumber("340000000000009"))
+        assertEquals("3400 000000 00009 1234", groupCardNumber("3400000000000091234"))
         assertEquals("3714 4963", groupCardNumber("37144963"))
         assertEquals("3412", groupCardNumber("3412"))
         assertEquals("3", groupCardNumber("3"))
@@ -33,5 +35,13 @@ class CardNumberTest {
         assertEquals("4111111111111111", cardNumberDigits("4111 1111-1111 1111"))
         assertEquals("1234567890123456789", cardNumberDigits("12345678901234567890"))
         assertEquals("", cardNumberDigits("abc ٣"))
+    }
+
+    @Test
+    fun `a card digits line has only ASCII digits`() {
+        assertEquals(true, isCardDigits("4111111111111111"))
+        assertEquals(false, isCardDigits(""))
+        assertEquals(false, isCardDigits("4111 1111 1111 1111"))
+        assertEquals(false, isCardDigits("٣٣٣"))
     }
 }

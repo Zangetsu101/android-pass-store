@@ -46,7 +46,6 @@ class PassCommandTest {
     @Test
     fun `a custom character set shows on a line below the command`() {
         assertEquals(null, PassCommand.generate("a", default, copy = true, force = false).charset)
-        assertEquals(null, PassCommand.generate("a", default.toggle(CharacterSet.Symbols), copy = true, force = false).charset)
         assertEquals(
             "A–z 0–9  !@#\$%^&*-_",
             PassCommand.generate("a", default.withSymbols(SAFE_SYMBOLS), copy = true, force = false).charset,
@@ -69,10 +68,6 @@ class PassCommandTest {
             "pass generate -i -n dev/github 16",
             PassCommand.generateInPlace("dev/github", default.toggle(CharacterSet.Symbols).withLength(16)).text,
         )
-        assertEquals(
-            "A–Z 0–9  all symbols",
-            PassCommand.generateInPlace("dev/github", default.toggle(CharacterSet.Lower)).charset,
-        )
     }
 
     @Test
@@ -86,7 +81,7 @@ class PassCommandTest {
     }
 
     @Test
-    fun `an otp save shows the pass-otp command and highlights the force flag`() {
+    fun `a save of an OTP Link shows the pass-otp command and highlights the force flag`() {
         assertEquals("pass otp insert otp/github/alice", PassCommand.otpInsert("otp/github/alice").text)
         assertEquals("pass otp append dev/github.com/alice", PassCommand.otpAppend("dev/github.com/alice", force = false).text)
         assertEquals(

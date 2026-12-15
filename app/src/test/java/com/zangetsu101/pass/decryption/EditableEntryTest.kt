@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.decryption
 
-import com.zangetsu101.pass.generator.GeneratorSettings
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import java.util.Random
 
 class EditableEntryTest {
     @Test
-    fun `editing preserves valid and invalid OTP lines and mixed endings`() {
+    fun `editing preserves valid and invalid OTP Lines and mixed endings`() {
         val original = "old\r\nuser: alice\n\totpauth://totp/alice?secret=JBSWY3DPEHPK3PXP\r\nold note\r  otpauth://invalid"
         val entry = EditableEntry(original)
 
@@ -23,20 +21,22 @@ class EditableEntryTest {
     fun `a regenerated password replaces only line 1 and keeps the rest of the file`() {
         val original = "old\r\nuser: alice\n\totpauth://totp/alice?secret=JBSWY3DPEHPK3PXP\r\n\r\nnote\r\n"
         val entry = EditableEntry(original)
-        val generated = GeneratorSettings().generate(Random(5))
 
-        assertEquals(generated + original.removePrefix("old"), entry.render(generated, entry.notes))
+        assertEquals(
+            "zj5-EpD9[kZuZgQK,2lhRD,5A\r\nuser: alice\n\totpauth://totp/alice?secret=JBSWY3DPEHPK3PXP\r\n\r\nnote\r\n",
+            entry.render("zj5-EpD9[kZuZgQK,2lhRD,5A", entry.notes),
+        )
     }
 
     @Test
-    fun `editing an OTP-only entry keeps its first line and final newline`() {
+    fun `editing an OTP-only Entry keeps its first line and final newline`() {
         val entry = EditableEntry("otpauth://invalid\r\n")
         assertEquals("otpauth://invalid\r\nnote\r\n", entry.render("", "note"))
         assertEquals("new\r\notpauth://invalid\r\n", entry.render("new", ""))
     }
 
     @Test
-    fun `OTP lines stay between surviving notes when earlier notes are inserted or deleted`() {
+    fun `OTP Lines stay between surviving notes when earlier notes are inserted or deleted`() {
         val entry = EditableEntry("password\r\nA\r\nobsolete\r\notpauth://invalid\r\nB")
         assertEquals(
             "password\r\nnew\r\nA\r\notpauth://invalid\r\nB",
@@ -51,7 +51,7 @@ class EditableEntryTest {
     }
 
     @Test
-    fun `a new OTP line goes after the last line with the endings of the file`() {
+    fun `a new OTP Line goes after the last line with the endings of the file`() {
         val uri = "otpauth://totp/GitHub:alice?secret=JBSWY3DPEHPK3PXP"
         assertEquals("pw\nuser: alice\n$uri\n", EditableEntry("pw\nuser: alice\n").withOtp(uri))
         assertEquals("pw\r\nnote\r\n$uri\r\n", EditableEntry("pw\r\nnote\r\n").withOtp(uri))
@@ -59,7 +59,7 @@ class EditableEntryTest {
     }
 
     @Test
-    fun `a new OTP line replaces only the first OTP line and keeps every other line`() {
+    fun `a new OTP Line replaces only the first OTP Line and keeps every other line`() {
         val uri = "otpauth://totp/GitLab:alice?secret=JBSWY3DPEHPK3PXP"
         val original = "pw\r\n  otpauth://totp/old?secret=MY\r\nnote\notpauth://second\n"
         assertEquals("pw\r\n$uri\r\nnote\notpauth://second\n", EditableEntry(original).withOtp(uri))
