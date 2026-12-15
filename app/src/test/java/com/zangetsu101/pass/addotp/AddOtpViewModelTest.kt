@@ -39,6 +39,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.File
 import java.io.IOException
 
@@ -273,7 +275,7 @@ class AddOtpViewModelTest {
         }
 
     @Test
-    fun `a decrypt shows the entry and a save appends the otp line`() =
+    fun `a decrypt shows the entry and a save appends an OTP Line to make a Password + OTP Entry`() =
         addOtpTest {
             val vm = decrypted()
             val unlock = vm.form.unlock as TargetUnlock.Decrypted
@@ -299,7 +301,7 @@ class AddOtpViewModelTest {
         }
 
     @Test
-    fun `an entry with an otp line shows the replace and its force flag`() =
+    fun `an entry with an OTP Line shows the replace and its force flag`() =
         addOtpTest {
             store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
 
@@ -311,7 +313,7 @@ class AddOtpViewModelTest {
         }
 
     @Test
-    fun `a save that replaces an otp line waits for the user to confirm`() =
+    fun `a save that replaces an OTP Line waits for the user to confirm`() =
         addOtpTest {
             val old = "pw\notpauth://totp/GitHub:alice-old?secret=MY\n"
             store.write(GITHUB, old)
@@ -394,7 +396,7 @@ class AddOtpViewModelTest {
         }
 
     @Test
-    fun `the replace row names an old line that pass cannot read`() =
+    fun `the replace row names an old OTP Line that pass cannot read`() =
         addOtpTest {
             store.write(GITHUB, "pw\notpauth://hotp/Old:bob?secret=MY&counter=0\n")
 
@@ -530,6 +532,28 @@ class AddOtpViewModelTest {
 
             unlockAnswer = { DecryptedEntry(store.decrypt(it).credentials) }
             assertEquals(TargetUnlock.Failed("couldn't read this entry"), decrypted().form.unlock)
+
+            unlockAnswer = { throw IllegalStateException() }
+            assertEquals(TargetUnlock.Failed("decryption failed"), decrypted().form.unlock)
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["otp/github/alice", "", "dev//alice"])
+    fun `a decrypt on a new, empty or invalid path does nothing`(path: String) =
+        addOtpTest {
+            var unlocks = 0
+            unlockAnswer = {
+                unlocks++
+                store.decrypt(it)
+            }
+            val vm = viewModel()
+            vm.updatePath(path)
+
+            vm.decrypt(unlocker)
+            runCurrent()
+
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(0, unlocks)
         }
 
     @Test
@@ -553,11 +577,27 @@ class AddOtpViewModelTest {
             vm.copyCode()
             vm.copySecret()
             vm.copyField(0)
+            preferences.setClipboardTimeout(90)
+            runCurrent()
+            vm.copySecret()
 
             assertEquals(
-                listOf(SecretCopy("otp", "996554", 30_000), SecretCopy("password", "pw", 30_000), SecretCopy("username", "alice", 30_000)),
+                listOf(
+                    SecretCopy("otp", "996554", 30_000),
+                    SecretCopy("password", "pw", 30_000),
+                    SecretCopy("username", "alice", 30_000),
+                    SecretCopy("password", "pw", 90_000),
+                ),
                 clipboard.copies,
             )
+        }
+
+    @Test
+    fun `the copied hint on the code shows for 1500 ms after the last copy`() =
+        addOtpTest {
+            val vm = viewModel()
+
+            vm.copyCode()
             assertTrue(vm.form.codeCopied)
             advanceTimeBy(1_000)
             vm.copyCode()
@@ -565,6 +605,20 @@ class AddOtpViewModelTest {
             assertTrue(vm.form.codeCopied)
             advanceTimeBy(501)
             assertFalse(vm.form.codeCopied)
+        }
+
+    @Test
+    fun `a copy of a field that does not exist copies nothing`() =
+        addOtpTest {
+            val vm = decrypted()
+
+            vm.copyField(1)
+
+            assertEquals(emptyList<SecretCopy>(), clipboard.copies)
+            assertNull(
+                vm.form.decrypted!!
+                    .view.copied,
+            )
         }
 
     @Test
@@ -653,6 +707,49 @@ class AddOtpViewModelTest {
 
             vm.updatePath("otp/github/bob")
             assertNull(vm.form.error)
+        }
+
+    @Test
+    fun `a save before the entry is decrypted does nothing`() =
+        addOtpTest {
+            val vm = viewModel()
+
+            vm.save()
+            runCurrent()
+
+            assertFalse(vm.form.saving)
+            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals("pw\nusername: alice\n", store.read(GITHUB))
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    @Test
+    fun `a save that fails with an unexpected error shows a general message`() =
+        addOtpTest {
+            val vm = decrypted()
+            store.git.commitAnswer = { throw IOException("disk is full") }
+
+            vm.save()
+            runCurrent()
+
+            assertEquals("couldn't save the otp", vm.form.error)
+            assertFalse(vm.form.saving)
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
+    @Test
+    fun `a new entry that the store cannot read back shows that the otp was saved`() =
+        addOtpTest {
+            val otherStore = PassStoreImpl({ File(tempDir, "other") }, StandardTestDispatcher(testScheduler))
+            val vm = viewModel(passStore = otherStore)
+            vm.updatePath("otp/github/alice")
+
+            vm.save()
+            runCurrent()
+
+            assertEquals("otp saved · couldn't open the entry", vm.form.error)
+            assertEquals("$LINK\n", store.read("otp/github/alice.gpg"))
+            assertEquals(listOf("Add OTP secret for otp/github/alice to store."), store.git.messages)
         }
 
     private companion object {
