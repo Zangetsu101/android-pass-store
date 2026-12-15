@@ -14,7 +14,19 @@ class KeyManager
         private val cryptoStores: Set<@JvmSuppressWildcards CryptoStore>,
     ) : KeyManagement {
         override fun clearAllKeys() {
-            sessionOperations.endSession()
-            cryptoStores.forEach { it.delete() }
+            val steps: List<() -> Unit> = listOf({ sessionOperations.endSession() }) + cryptoStores.map { store -> store::delete }
+            val failures =
+                steps.mapNotNull { step ->
+                    try {
+                        step()
+                        null
+                    } catch (failure: Exception) {
+                        failure
+                    }
+                }
+            failures.firstOrNull()?.let { first ->
+                failures.drop(1).forEach(first::addSuppressed)
+                throw first
+            }
         }
     }

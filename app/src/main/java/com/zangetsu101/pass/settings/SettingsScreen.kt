@@ -315,7 +315,10 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showClearConfirm = false
-                    viewModel.clearAllData(onClearedData)
+                    viewModel.clearAllData { result ->
+                        result.message?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+                        if (result.opensOnboarding) onClearedData()
+                    }
                 }) {
                     Text("delete", style = PassType.Body.copy(color = PassColorsDark.Danger))
                 }
