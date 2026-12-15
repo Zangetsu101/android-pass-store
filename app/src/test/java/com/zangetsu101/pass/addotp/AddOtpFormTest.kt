@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.SavedStateHandle
@@ -25,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -40,6 +42,7 @@ class AddOtpFormTest {
     @get:Rule val tempDir = TemporaryFolder()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val store by lazy { TestPassStore(File(tempDir.root, "store"), scope, Dispatchers.Unconfined) }
 
     @After
     fun tearDown() {
@@ -47,7 +50,7 @@ class AddOtpFormTest {
     }
 
     @Test
-    fun `the replace dialog names the old otp line and hides only while the screen is paused`() =
+    fun `the replace dialog names the old OTP Line and hides only while the screen is paused`() =
         runComposeUiTest {
             val vm = showDecryptedForm(oldOtpLine = "otpauth://totp/GitHub:alice-old?secret=MY")
 
@@ -63,7 +66,7 @@ class AddOtpFormTest {
         }
 
     @Test
-    fun `the replace dialog for an old otp line with no label shows only the history note`() =
+    fun `the replace dialog for an old OTP Line with no label shows only the history note`() =
         runComposeUiTest {
             val vm = showDecryptedForm(oldOtpLine = "otpauth://totp?secret=MY")
 
@@ -72,8 +75,32 @@ class AddOtpFormTest {
             onNodeWithText("git history keeps the old otp line").assertIsDisplayed()
         }
 
+    @Test
+    fun `the replace button of the dialog replaces the OTP Line`() =
+        runComposeUiTest {
+            val vm = showDecryptedForm(oldOtpLine = "otpauth://totp/GitHub:alice-old?secret=MY")
+            runOnIdle { vm.save() }
+
+            onNodeWithText("replace").performClick()
+
+            waitUntil { vm.state.value is AddOtpUiState.Saved }
+            assertEquals("pw\n$LINK\n", store.read(GITHUB))
+        }
+
+    @Test
+    fun `the cancel button of the dialog closes it and keeps the old OTP Line`() =
+        runComposeUiTest {
+            val vm = showDecryptedForm(oldOtpLine = "otpauth://totp/GitHub:alice-old?secret=MY")
+            runOnIdle { vm.save() }
+
+            onNodeWithText("cancel").performClick()
+
+            onNodeWithText("replace the otp of dev/github.com/alice?").assertDoesNotExist()
+            assertEquals("pw\notpauth://totp/GitHub:alice-old?secret=MY\n", store.read(GITHUB))
+            assertEquals(emptyList<String>(), store.git.messages)
+        }
+
     private fun ComposeUiTest.showDecryptedForm(oldOtpLine: String): AddOtpViewModel {
-        val store = TestPassStore(File(tempDir.root, "store"), scope, Dispatchers.Unconfined)
         val preferences =
             AppPreferences(PreferenceDataStoreFactory.create(scope = scope) { File(tempDir.root, "app_prefs.preferences_pb") })
         runBlocking {

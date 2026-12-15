@@ -22,7 +22,8 @@ import java.time.Instant
  * Git tracks a file only after [seed] or a commit. A commit changes the file on disk and goes into [commits].
  * `GitSyncContract` checks the commits against `GitSyncImpl`.
  * The fake does not have the checks of `GitSyncImpl` for a busy repository and for paths that differ only in case.
- * [sync] and [push] have scripted answers. By default, a sync finds no change and a push succeeds.
+ * [sync], [push], [syncStatus] and [discardUnpushed] have scripted answers.
+ * [commitAnswer] runs before each commit. A commit fails when it throws.
  */
 internal class FakeGitSync(
     private val root: File,
@@ -44,6 +45,9 @@ internal class FakeGitSync(
 
     var syncAnswer: suspend () -> SyncResult = { SyncResult(emptyList(), emptyList(), Instant.EPOCH) }
     var pushAnswer: suspend () -> Unit = {}
+    var statusAnswer: suspend () -> SyncStatus = { SyncStatus() }
+    var discardAnswer: suspend (expected: SyncStatus) -> Unit = {}
+    var commitAnswer: suspend () -> Unit = {}
 
     override val syncState: StateFlow<SyncState> = MutableStateFlow(SyncState())
 
@@ -64,6 +68,7 @@ internal class FakeGitSync(
         message: String,
         prepare: (root: File, originalCiphertext: ByteArray) -> EncryptedEdit,
     ): FileCommitInfo {
+        commitAnswer()
         val file = checkedFile(path, insert = false)
         val edit = prepare(root.canonicalFile, file.readBytes())
         file.writeBytes(edit.ciphertext)
@@ -75,6 +80,7 @@ internal class FakeGitSync(
         message: String,
         prepare: (root: File, originalCiphertext: ByteArray?) -> EncryptedEdit,
     ): FileCommitInfo {
+        commitAnswer()
         val file = checkedFile(path, insert = true)
         val edit = prepare(root.canonicalFile, if (path in tracked) file.readBytes() else null)
         file.parentFile?.mkdirs()
@@ -88,6 +94,7 @@ internal class FakeGitSync(
         message: String,
         prepare: (originalCiphertext: ByteArray) -> PersonIdent,
     ): FileCommitInfo {
+        commitAnswer()
         val file = checkedFile(path, insert = false)
         prepare(file.readBytes())
         file.delete()
@@ -100,7 +107,7 @@ internal class FakeGitSync(
 
     override suspend fun push() = pushAnswer()
 
-    override suspend fun syncStatus() = SyncStatus()
+    override suspend fun syncStatus() = statusAnswer()
 
     override suspend fun lastCommitForFile(repoRelativePath: String): FileCommitInfo? = lastCommits[repoRelativePath]
 
@@ -111,7 +118,7 @@ internal class FakeGitSync(
         progressMonitor: ProgressMonitor?,
     ) = throw UnsupportedOperationException("the fake has no remote")
 
-    override suspend fun discardUnpushed(expected: SyncStatus) = throw UnsupportedOperationException("the fake has no remote")
+    override suspend fun discardUnpushed(expected: SyncStatus) = discardAnswer(expected)
 
     private fun entryFile(path: String): File {
         val canonicalRoot = root.canonicalFile

@@ -53,4 +53,16 @@ class TargetPathFieldStateTest {
         )
         assertEquals(Triple(PathStatus(null), null, emptyList<String>()), field("", OtpTarget.Empty).summary)
     }
+
+    @Test
+    fun `an invalid path shows its error together with the fuzzy suggestions`() {
+        assertEquals(
+            Triple(
+                PathStatus("a folder name cannot end with a space or dot", PathTone.Error),
+                null,
+                listOf("dev/github.com/alice", "dev/github.com/alice-work"),
+            ),
+            field("dev./alice", OtpTarget.Invalid("a folder name cannot end with a space or dot")).summary,
+        )
+    }
 }

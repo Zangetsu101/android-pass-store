@@ -13,7 +13,7 @@ import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +27,7 @@ import java.io.File
 import java.io.IOException
 import java.time.Instant
 import javax.inject.Inject
+import javax.inject.Named
 
 data class SettingsUiState(
     val clearing: Boolean = false,
@@ -45,6 +46,7 @@ class SettingsViewModel
         private val appPreferences: AppPreferences,
         private val gitSync: GitSync,
         private val autofillHistory: AutofillHistory,
+        @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) : ViewModel() {
         private val _state = MutableStateFlow(SettingsUiState())
         val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -82,7 +84,7 @@ class SettingsViewModel
                 val status = runCatching { gitSync.syncStatus() }.getOrNull()
                 _state.update { it.copy(lastSyncTime = status?.lastSyncTime, syncStatusLoaded = true) }
             }
-            viewModelScope.launch(Dispatchers.IO) {
+            viewModelScope.launch(ioDispatcher) {
                 _gpgKeyInfo.value = gpgKeyOperations.getGpgKeyInfo()
             }
         }
@@ -110,7 +112,7 @@ class SettingsViewModel
         fun clearAllData(onComplete: () -> Unit) {
             _state.update { it.copy(clearing = true) }
             viewModelScope.launch {
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     keyManagement.clearAllKeys()
                     File(context.filesDir, "repo").deleteRecursively()
                 }
