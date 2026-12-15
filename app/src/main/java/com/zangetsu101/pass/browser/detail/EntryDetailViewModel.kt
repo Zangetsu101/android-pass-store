@@ -7,10 +7,10 @@ import com.zangetsu101.pass.browser.edit.EntryEditorState
 import com.zangetsu101.pass.browser.platform.BrowserClock
 import com.zangetsu101.pass.browser.platform.EntryUnlocker
 import com.zangetsu101.pass.browser.platform.SecretClipboard
-import com.zangetsu101.pass.decryption.Credentials
-import com.zangetsu101.pass.decryption.EntryNotes
-import com.zangetsu101.pass.decryption.RawEntry
-import com.zangetsu101.pass.decryption.parseEntryNotes
+import com.zangetsu101.pass.browser.unlock.EntryUnlock
+import com.zangetsu101.pass.browser.unlock.UnlockState
+import com.zangetsu101.pass.browser.unlock.combineState
+import com.zangetsu101.pass.decryption.EntryEditSource
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.gitsync.GitSync
@@ -20,7 +20,6 @@ import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.EntrySaveError
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
-import com.zangetsu101.pass.passstore.SavedEntry
 import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.preferences.AppPreferences
 import dagger.assisted.Assisted
@@ -31,49 +30,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
-internal sealed class UnlockState {
-    data object Idle : UnlockState()
-
-    data object Decrypting : UnlockState()
-
-    data class Decrypted(
-        val credentials: Credentials,
-        val secretRevealed: Boolean = false,
-        val copied: Copied? = null,
-        val canEdit: Boolean = false,
-        val revealedFields: Set<Int> = emptySet(),
-    ) : UnlockState() {
-        val notes: EntryNotes by lazy { parseEntryNotes(credentials.notes) }
-
-        fun toggleSecret() = copy(secretRevealed = !secretRevealed)
-
-        fun toggleField(index: Int) = copy(revealedFields = if (index in revealedFields) revealedFields - index else revealedFields + index)
-    }
-
-    data class Failed(
-        val message: String,
-    ) : UnlockState()
-}
-
 /** The name in the entry detail header. After decryption, the Username Line wins over the file name. */
 internal fun UnlockState.headerName(entry: PassEntry): String = (this as? UnlockState.Decrypted)?.credentials?.username ?: entry.username
-
-/** The secret that the user copied last from entry detail. Entry detail marks only this one as copied. */
-internal sealed interface Copied {
-    data object Secret : Copied
-
-    data object OtpCode : Copied
-
-    data class Field(
-        val index: Int,
-    ) : Copied
-}
 
 internal sealed class GitStatus {
     data object Loading : GitStatus()
@@ -87,17 +52,14 @@ internal sealed class GitStatus {
 
 internal data class EntryDetailUiState(
     val entry: PassEntry,
-    val heldUnlockState: UnlockState = UnlockState.Idle,
+    val unlockState: UnlockState = UnlockState.Idle,
     val resumed: Boolean = false,
     val gitStatus: GitStatus = GitStatus.Loading,
     val clipboardTimeoutSeconds: Int = 45,
     val mode: EntryDetailMode = EntryDetailMode.ViewEntry,
-    val showingSavedEntry: Boolean = false,
     val deletion: EntryDeletion = EntryDeletion.Idle,
-) {
-    /** The unlock state to show. It is [UnlockState.Idle] while the screen is paused, so the recents screenshot shows no secret. */
-    val unlockState: UnlockState get() = if (resumed) heldUnlockState else UnlockState.Idle
-}
+    val otpCopied: Boolean = false,
+)
 
 internal sealed interface EntryDeletion {
     data object Idle : EntryDeletion
@@ -138,77 +100,99 @@ internal class EntryDetailViewModel
             fun create(entry: PassEntry): EntryDetailViewModel
         }
 
-        private val _state =
-            MutableStateFlow(
-                EntryDetailUiState(entry),
-            )
-        val state: StateFlow<EntryDetailUiState> = _state.asStateFlow()
+        private val clipboardTimeoutSeconds =
+            appPreferences.clipboardTimeoutSeconds.stateIn(viewModelScope, SharingStarted.Eagerly, 45)
+        private val unlock = EntryUnlock(viewModelScope, clock, sessionOperations, clipboard, clipboardTimeoutSeconds)
+        private val localState = MutableStateFlow(EntryDetailUiState(entry))
+
+        val state: StateFlow<EntryDetailUiState> =
+            combineState(localState, unlock.state) { detail, unlockState ->
+                val isDecrypted = unlockState is UnlockState.Decrypted
+                detail.copy(
+                    unlockState = unlockState,
+                    otpCopied = detail.otpCopied && isDecrypted,
+                    deletion = if (!isDecrypted && detail.deletion == EntryDeletion.Confirming) EntryDeletion.Idle else detail.deletion,
+                )
+            }
 
         private val random = SecureRandom()
-        private var clipClearJob: Job? = null
         private var otpHintJob: Job? = null
-        private val guard = EntrySessionGuard(viewModelScope, clock, sessionOperations, _state)
+        private var initialUnlockStarted = false
 
         init {
             viewModelScope.launch {
                 gitSync.lastCommitForFile(entry.path).let { info ->
                     val gitStatus = if (info != null) GitStatus.Tracked(info) else GitStatus.Untracked
-                    _state.update { it.copy(gitStatus = gitStatus) }
+                    localState.update { it.copy(gitStatus = gitStatus) }
                 }
             }
             viewModelScope.launch {
-                appPreferences.clipboardTimeoutSeconds.collect { seconds ->
-                    _state.update { it.copy(clipboardTimeoutSeconds = seconds) }
+                clipboardTimeoutSeconds.collect { seconds ->
+                    localState.update { it.copy(clipboardTimeoutSeconds = seconds) }
+                }
+            }
+            viewModelScope.launch {
+                unlock.state.collect { unlockState ->
+                    if (unlockState !is UnlockState.Decrypted && unlock.decrypted() == null) {
+                        clearOtpHint()
+                        localState.update {
+                            if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
+                        }
+                    }
                 }
             }
         }
 
-        fun onScreenEntered(unlocker: EntryUnlocker) = guard.onScreenEntered(unlocker)
-
-        fun showSavedEntry(saved: SavedEntry) = guard.showSavedFirst(saved.entry) { it.copy(gitStatus = GitStatus.Tracked(saved.commit)) }
+        fun onScreenEntered(unlocker: EntryUnlocker) {
+            if (initialUnlockStarted) return
+            initialUnlockStarted = true
+            authenticate(unlocker)
+        }
 
         fun onScreenDisposed(changingConfigurations: Boolean) {
             if (!changingConfigurations) lock()
         }
 
-        /**
-         * A paused screen shows no secret, but keeps the decrypted entry until its deadline.
-         * A resumed screen locks at once when the deadline passed while it was paused, such as in deep sleep.
-         */
-        fun onLifecycleChanged(resumed: Boolean) = guard.onLifecycleChanged(resumed)
-
-        fun lock() {
-            otpHintJob?.cancel()
-            guard.lock()
+        fun onLifecycleChanged(resumed: Boolean) {
+            unlock.onLifecycleChanged(resumed)
+            localState.update { it.copy(resumed = resumed) }
         }
 
-        fun authenticate(unlocker: EntryUnlocker) = guard.authenticate(unlocker)
+        fun lock() {
+            clearOtpHint()
+            unlock.lock()
+            localState.update {
+                if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
+            }
+        }
+
+        fun authenticate(unlocker: EntryUnlocker) = unlock.decrypt(entry, unlocker)
 
         fun startEditing() {
-            val original = unlockedEntryForWrite() ?: return
-            _state.update { it.copy(mode = EntryDetailMode.EditEntry(EntryEditorState.from(entry, original))) }
+            val source = unlockedEntryForWrite() ?: return
+            localState.update { it.copy(mode = EntryDetailMode.EditEntry(EntryEditorState.from(entry, source))) }
         }
 
         fun requestDelete() {
             if (unlockedEntryForWrite() == null) return
-            _state.update { it.copy(deletion = EntryDeletion.Confirming) }
+            localState.update { it.copy(deletion = EntryDeletion.Confirming) }
         }
 
         fun cancelDelete() {
-            _state.update {
+            localState.update {
                 if (it.deletion == EntryDeletion.Confirming) it.copy(deletion = EntryDeletion.Idle) else it
             }
         }
 
         fun confirmDelete() {
-            if (_state.value.deletion != EntryDeletion.Confirming) return
+            if (localState.value.deletion != EntryDeletion.Confirming) return
             val digest = unlockedEntryForWrite()?.ciphertextDigest ?: return
-            _state.update { it.copy(deletion = EntryDeletion.Deleting) }
+            localState.update { it.copy(deletion = EntryDeletion.Deleting) }
             viewModelScope.launch {
                 try {
                     entryWriter.delete(entry, digest)
                     lock()
-                    _state.update { it.copy(deletion = EntryDeletion.Deleted) }
+                    localState.update { it.copy(deletion = EntryDeletion.Deleted) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -217,17 +201,17 @@ internal class EntryDetailViewModel
                             is EntrySaveError, is SyncError.EditRejected -> error.message ?: "couldn't delete entry"
                             else -> "couldn't delete entry"
                         }
-                    _state.update { it.copy(deletion = EntryDeletion.Failed(message)) }
+                    localState.update { it.copy(deletion = EntryDeletion.Failed(message)) }
                 }
             }
         }
 
-        private fun unlockedEntryForWrite(): RawEntry? {
-            val rawEntry = guard.rawEntryForWrite() ?: return null
-            val current = _state.value
+        private fun unlockedEntryForWrite(): EntryEditSource? {
+            val source = unlock.editSource() ?: return null
+            val current = localState.value
             if (current.mode != EntryDetailMode.ViewEntry) return null
             if (current.deletion == EntryDeletion.Deleting || current.deletion == EntryDeletion.Deleted) return null
-            return rawEntry
+            return source
         }
 
         fun updateEditorPassword(password: String) = updateEditor { it.updatePassword(password) }
@@ -241,14 +225,14 @@ internal class EntryDetailViewModel
         fun updateEditorNotes(notes: String) = updateEditor { it.updateNotes(notes) }
 
         private fun updateEditor(update: (EntryEditorState) -> EntryEditorState) {
-            _state.update { state ->
+            localState.update { state ->
                 val editor = (state.mode as? EntryDetailMode.EditEntry)?.draft ?: return@update state
                 if (editor.saving) state else state.copy(mode = EntryDetailMode.EditEntry(update(editor)))
             }
         }
 
         fun discardEditor() {
-            _state.update { state ->
+            localState.update { state ->
                 val mode = state.mode
                 if (mode is EntryDetailMode.EditEntry && !mode.draft.saving) state.copy(mode = EntryDetailMode.ViewEntry) else state
             }
@@ -256,15 +240,15 @@ internal class EntryDetailViewModel
 
         fun copyEditorPassword() {
             val secret =
-                (_state.value.mode as? EntryDetailMode.EditEntry)
+                (localState.value.mode as? EntryDetailMode.EditEntry)
                     ?.draft
                     ?.secret
                     .orEmpty()
-            if (secret.isNotEmpty()) copyToClipboard("password", secret)
+            if (secret.isNotEmpty()) clipboard.copy("password", secret, clipboardTimeoutSeconds.value * 1000L)
         }
 
-        fun saveEditor() {
-            val editor = (_state.value.mode as? EntryDetailMode.EditEntry)?.draft ?: return
+        fun saveEditor(unlocker: EntryUnlocker) {
+            val editor = (localState.value.mode as? EntryDetailMode.EditEntry)?.draft ?: return
             if (editor.saving || !editor.changed) return
             val validationError = editor.validationError()
             if (validationError != null) {
@@ -276,9 +260,9 @@ internal class EntryDetailViewModel
             viewModelScope.launch {
                 try {
                     val saved = entryWriter.save(entry, editor.source, plan.secret, editor.notes, plan.passwordSource)
-                    guard.showSaved(saved.entry) {
-                        it.copy(mode = EntryDetailMode.ViewEntry, gitStatus = GitStatus.Tracked(saved.commit))
-                    }
+                    localState.update { it.copy(mode = EntryDetailMode.ViewEntry, gitStatus = GitStatus.Tracked(saved.commit)) }
+                    unlock.lock()
+                    unlock.decrypt(entry, unlocker)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -287,70 +271,41 @@ internal class EntryDetailViewModel
                             is EntrySaveError, is SyncError.EditRejected -> error.message
                             else -> "couldn't save entry"
                         }
-                    _state.update { it.copy(mode = EntryDetailMode.EditEntry(editor.copy(error = message))) }
+                    localState.update { it.copy(mode = EntryDetailMode.EditEntry(editor.copy(error = message))) }
                 }
             }
         }
 
-        fun toggleReveal() {
-            val current = guard.decrypted() ?: return
-            updateDecrypted(current.toggleSecret())
-        }
+        fun toggleReveal() = unlock.toggleReveal()
 
         fun copySecret() {
-            val current = guard.decrypted() ?: return
-            if (current.credentials.secret.isEmpty()) return
-            copyToClipboard(entry.type.secretLabel, String(current.credentials.secret))
-            updateDecrypted(current.copy(copied = Copied.Secret))
+            clearOtpHint()
+            unlock.copySecret(entry.type.secretLabel)
         }
 
-        fun toggleFieldReveal(index: Int) {
-            val current = guard.decrypted() ?: return
-            updateDecrypted(current.toggleField(index))
-        }
+        fun toggleFieldReveal(index: Int) = unlock.toggleField(index)
 
         fun copyField(index: Int) {
-            val current = guard.decrypted() ?: return
-            val field = current.notes.fields.getOrNull(index) ?: return
-            copyToClipboard(field.key, field.value)
-            updateDecrypted(current.copy(copied = Copied.Field(index)))
+            clearOtpHint()
+            unlock.copyField(index)
         }
 
         fun copyOtp() {
-            val current = guard.decrypted() ?: return
-            val otp = current.credentials.otp as? Otp.Totp ?: return
-            copyToClipboard("otp", otp.code(clock.epochSeconds()))
-            updateDecrypted(current.copy(copied = Copied.OtpCode))
+            val otp = unlock.decrypted()?.credentials?.otp as? Otp.Totp ?: return
+            clipboard.copy("otp", otp.code(clock.epochSeconds()), clipboardTimeoutSeconds.value * 1000L)
+            unlock.clearCopied()
+            localState.update { it.copy(otpCopied = true) }
             otpHintJob?.cancel()
             otpHintJob =
                 viewModelScope.launch {
                     delay(1500)
-                    _state.update { state ->
-                        val unlocked = state.heldUnlockState as? UnlockState.Decrypted ?: return@update state
-                        if (unlocked.credentials !== current.credentials || unlocked.copied != Copied.OtpCode) return@update state
-                        state.copy(heldUnlockState = unlocked.copy(copied = null))
-                    }
+                    localState.update { it.copy(otpCopied = false) }
                 }
         }
 
-        private fun updateDecrypted(decrypted: UnlockState.Decrypted) {
-            _state.update { it.copy(heldUnlockState = decrypted) }
-        }
-
-        private fun copyToClipboard(
-            label: String,
-            value: String,
-        ) {
-            val timeoutMillis = _state.value.clipboardTimeoutSeconds * 1000L
-            clipboard.copy(label, value, timeoutMillis)
-            clipClearJob?.cancel()
-            clipClearJob =
-                viewModelScope.launch {
-                    delay(timeMillis = timeoutMillis)
-                    _state.update { state ->
-                        val decrypted = state.heldUnlockState as? UnlockState.Decrypted ?: return@update state
-                        state.copy(heldUnlockState = decrypted.copy(copied = null))
-                    }
-                }
+        private fun clearOtpHint() {
+            otpHintJob?.cancel()
+            otpHintJob = null
+            localState.update { if (it.otpCopied) it.copy(otpCopied = false) else it }
         }
     }

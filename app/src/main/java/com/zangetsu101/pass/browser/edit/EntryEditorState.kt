@@ -3,9 +3,7 @@ package com.zangetsu101.pass.browser.edit
 
 import com.zangetsu101.pass.browser.editor.PassCommand
 import com.zangetsu101.pass.browser.editor.SavePlan
-import com.zangetsu101.pass.decryption.EditableEntry
 import com.zangetsu101.pass.decryption.EntryEditSource
-import com.zangetsu101.pass.decryption.RawEntry
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.passstore.EntryType
@@ -104,9 +102,9 @@ internal data class EntryEditorState(
     companion object {
         fun from(
             entry: PassEntry,
-            rawEntry: RawEntry,
+            source: EntryEditSource,
         ): EntryEditorState {
-            val editable = EditableEntry(rawEntry.plaintext)
+            val editable = source.entry
             val secret =
                 if (entry.type == EntryType.Card) {
                     SecretDraft.CardNumber(cardNumberDigits(editable.secret))
@@ -115,7 +113,7 @@ internal data class EntryEditorState(
                 }
             return EntryEditorState(
                 entry.path.removeSuffix(".gpg"),
-                EntryEditSource(editable, rawEntry.ciphertextDigest),
+                source,
                 secret,
                 editable.notes,
             )

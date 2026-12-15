@@ -20,7 +20,7 @@ interface Decryption {
 
 class DecryptedEntry internal constructor(
     val credentials: Credentials,
-    internal val rawEntry: RawEntry? = null,
+    internal val rawEntry: RawEntry,
 )
 
 internal class RawEntry(

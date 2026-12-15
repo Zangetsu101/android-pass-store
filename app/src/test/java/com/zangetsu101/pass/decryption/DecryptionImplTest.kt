@@ -45,8 +45,8 @@ class DecryptionImplTest {
             val decrypted = decryption.decryptForEntryDetail(entry, activity)
 
             assertEquals("notes", decrypted.credentials.notes)
-            assertEquals(plaintext, decrypted.rawEntry?.plaintext)
-            assertArrayEquals(digest, decrypted.rawEntry?.ciphertextDigest)
+            assertEquals(plaintext, decrypted.rawEntry.plaintext)
+            assertArrayEquals(digest, decrypted.rawEntry.ciphertextDigest)
         }
 
     @Test

@@ -151,6 +151,14 @@ Relationships:
 - An **External Credential Surface** always requires fresh biometric confirmation before releasing a secret.
 - The internal app browser may use the active session/passphrase cache; external credential surfaces may not.
 
+**Unlocked Entry**:
+The plaintext of one entry that a screen holds in memory after a decrypt. A screen that is paused does not show it.
+_Avoid_: session, held entry
+
+**Auto-lock**:
+The app forgets an Unlocked Entry 60 seconds after the decrypt, when the session ends, or when the user locks it. A reveal or a copy does not extend the 60 seconds.
+_Avoid_: session timeout (that term is for the passphrase cache)
+
 **Fill Target**:
 The place that asks for an autofill. It is the web domain of a browser form, or the package name of a native app.
 

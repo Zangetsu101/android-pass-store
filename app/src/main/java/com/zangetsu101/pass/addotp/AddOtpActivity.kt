@@ -20,6 +20,7 @@ import com.zangetsu101.pass.MainActivity
 import com.zangetsu101.pass.browser.SavedEntryDetailRoute
 import com.zangetsu101.pass.browser.platform.EntryScreenHost
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
+import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.session.SessionStartScreen
@@ -93,8 +94,8 @@ private fun AddOtpFlow(
         }
 
         is AddOtpUiState.Form -> {
-            if (state.unlock == TargetUnlock.NeedsSession) {
-                SessionGate(onSuccess = { viewModel.decrypt(unlocker) }, onBack = viewModel::cancelSession)
+            if (state.unlock == UnlockState.NeedsSession) {
+                SessionGate(onSuccess = { viewModel.decrypt(unlocker) }, onBack = viewModel::lock)
             } else {
                 AddOtpForm(viewModel, state, onClose)
             }
@@ -126,7 +127,6 @@ private fun SavedEntryDetail(
     }
     SavedEntryDetailRoute(
         entry = state.entry,
-        saved = state.saved.takeIf { generation == 0 },
         viewModelKey = "$flowKey-entry-detail-$generation",
         onBack = onClose,
         onSessionRequired = { needsSession = true },

@@ -35,6 +35,7 @@ import com.zangetsu101.pass.browser.editor.PasswordCard
 import com.zangetsu101.pass.browser.editor.PasswordStatus
 import com.zangetsu101.pass.browser.editor.SaveFooter
 import com.zangetsu101.pass.browser.editor.saveLineSummary
+import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.decryption.noteLineCount
 import com.zangetsu101.pass.ui.components.PassScaffold
 import com.zangetsu101.pass.ui.theme.PassColorsDark
@@ -51,6 +52,7 @@ internal fun EntryEditorScreen(
     val noteLines = noteLineCount(editor.notes)
     var revealed by remember { mutableStateOf(false) }
     var customizeOpen by rememberSaveable { mutableStateOf(false) }
+    val unlocker = LocalEntryUnlocker.current
     var confirmDiscard by remember { mutableStateOf(false) }
     val back = {
         if (!editor.saving) {
@@ -136,7 +138,7 @@ internal fun EntryEditorScreen(
                 enabled = editor.changed && !editor.saving,
                 saving = editor.saving,
                 error = editor.error,
-                onSave = viewModel::saveEditor,
+                onSave = { viewModel.saveEditor(unlocker) },
             )
         }
     }

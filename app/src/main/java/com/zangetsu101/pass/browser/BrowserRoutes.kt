@@ -24,7 +24,6 @@ import com.zangetsu101.pass.keymanagement.session.SessionState
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStore
-import com.zangetsu101.pass.passstore.SavedEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,7 +100,6 @@ fun EntryDetailRoute(
 @Composable
 internal fun SavedEntryDetailRoute(
     entry: PassEntry,
-    saved: SavedEntry?,
     viewModelKey: String,
     onBack: () -> Unit,
     onSessionRequired: () -> Unit,
@@ -111,7 +109,7 @@ internal fun SavedEntryDetailRoute(
     val viewModel =
         hiltViewModel<EntryDetailViewModel, EntryDetailViewModel.Factory>(
             key = viewModelKey,
-            creationCallback = { factory -> factory.create(entry).apply { saved?.let(::showSavedEntry) } },
+            creationCallback = { factory -> factory.create(entry) },
         )
     EntryDetailScreen(
         viewModel = viewModel,

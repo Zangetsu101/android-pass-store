@@ -67,6 +67,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zangetsu101.pass.browser.edit.EntryEditorScreen
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.browser.platform.OnResumedChanged
+import com.zangetsu101.pass.browser.unlock.Copied
+import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.decryption.NoteField
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.passstore.PassEntry
@@ -116,12 +118,13 @@ internal fun EntryDetailScreen(
     }
 
     val mode = state.mode
-    LaunchedEffect(viewModel, unlocker, sessionActive, mode is EntryDetailMode.ViewEntry, state.showingSavedEntry, deleting) {
+    val needsSession = state.unlockState is UnlockState.NeedsSession
+    LaunchedEffect(viewModel, unlocker, sessionActive, mode is EntryDetailMode.ViewEntry, needsSession, deleting) {
         if (deleting) return@LaunchedEffect
-        if (sessionActive) {
-            viewModel.onScreenEntered(unlocker)
-        } else if (mode is EntryDetailMode.ViewEntry && !state.showingSavedEntry) {
+        if (needsSession || (!sessionActive && mode is EntryDetailMode.ViewEntry)) {
             onSessionRequired()
+        } else if (sessionActive) {
+            viewModel.onScreenEntered(unlocker)
         }
     }
 
@@ -133,7 +136,7 @@ internal fun EntryDetailScreen(
 
     val unlockState = state.unlockState
 
-    val canChangeEntry = sessionActive && unlockState is UnlockState.Decrypted && unlockState.canEdit
+    val canChangeEntry = sessionActive && unlockState is UnlockState.Decrypted
     if (canChangeEntry && state.deletion == EntryDeletion.Confirming) {
         AlertDialog(
             onDismissRequest = viewModel::cancelDelete,
@@ -174,6 +177,7 @@ internal fun EntryDetailScreen(
                     when (val unlock = unlockState) {
                         is UnlockState.Idle,
                         is UnlockState.Decrypting,
+                        is UnlockState.NeedsSession,
                         -> {
                             SecretSkeleton(state.entry.type.secretLabel)
                         }
@@ -191,7 +195,7 @@ internal fun EntryDetailScreen(
                                         onCopyField = viewModel::copyField,
                                     ),
                             ) { otp ->
-                                OtpCard(otp, unlock.copied == Copied.OtpCode, state.clipboardTimeoutSeconds, viewModel::copyOtp)
+                                OtpCard(otp, state.otpCopied, state.clipboardTimeoutSeconds, viewModel::copyOtp)
                             }
                         }
 

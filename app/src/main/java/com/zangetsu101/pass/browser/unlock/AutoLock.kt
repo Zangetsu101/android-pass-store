@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package com.zangetsu101.pass.browser.detail
+package com.zangetsu101.pass.browser.unlock
 
 import com.zangetsu101.pass.browser.platform.BrowserClock
 import kotlinx.coroutines.CoroutineScope

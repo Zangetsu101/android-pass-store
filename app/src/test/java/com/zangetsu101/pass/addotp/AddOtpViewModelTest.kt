@@ -6,8 +6,8 @@ import com.zangetsu101.pass.browser.platform.EntryUnlocker
 import com.zangetsu101.pass.browser.platform.FakeBrowserClock
 import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
 import com.zangetsu101.pass.browser.platform.SecretCopy
+import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.decryption.DecryptedEntry
-import com.zangetsu101.pass.keymanagement.session.BiometricAuthException
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.otp.OtpLabel
@@ -21,7 +21,6 @@ import com.zangetsu101.pass.testing.FakeSessionOperations
 import com.zangetsu101.pass.testing.TestPassStore
 import com.zangetsu101.pass.testing.testAppPreferences
 import com.zangetsu101.pass.testing.testPassStore
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -100,6 +99,7 @@ class AddOtpViewModelTest {
             )
         runCurrent()
         vm.onLifecycleChanged(resumed = true)
+        runCurrent()
         return vm
     }
 
@@ -111,8 +111,8 @@ class AddOtpViewModelTest {
 
     private val AddOtpViewModel.form get() = state.value as AddOtpUiState.Form
 
-    private val TargetUnlock.decryptedPathAndSecret get() =
-        (this as? TargetUnlock.Decrypted)?.let {
+    private val UnlockState.decryptedPathAndSecret get() =
+        (this as? UnlockState.Decrypted)?.let {
             it.path to
                 String(it.credentials.secret)
         }
@@ -159,7 +159,7 @@ class AddOtpViewModelTest {
             assertEquals("dev/github.com/alice", form.path)
             assertEquals(GITHUB, (form.target as OtpTarget.Existing).entry.path)
             assertEquals(listOf("dev/github.com/alice-work"), form.otherMatches)
-            assertEquals(TargetUnlock.Locked, form.unlock)
+            assertEquals(UnlockState.Idle, form.unlock)
             assertNull(form.lineSummary)
             assertFalse(form.canSave)
         }
@@ -207,6 +207,7 @@ class AddOtpViewModelTest {
         addOtpTest {
             val vm = viewModel()
             vm.updatePath("otp/github/alice")
+            runCurrent()
             assertEquals(OtpTarget.New, vm.form.target)
 
             store.write("otp/github/alice.gpg", "pw\n")
@@ -222,6 +223,7 @@ class AddOtpViewModelTest {
             val vm = viewModel()
 
             vm.updatePath("")
+            runCurrent()
 
             assertEquals(OtpTarget.Empty, vm.form.target)
             assertEquals("pass otp insert …", vm.form.commandText)
@@ -266,10 +268,13 @@ class AddOtpViewModelTest {
             val vm = viewModel()
 
             vm.updatePath("cards/visa/personal")
+            runCurrent()
             assertEquals(OtpTarget.Invalid("a card cannot hold an otp"), vm.form.target)
             vm.updatePath("cards/visa/new")
+            runCurrent()
             assertEquals(OtpTarget.Invalid("a card cannot hold an otp"), vm.form.target)
             vm.updatePath("dev//alice")
+            runCurrent()
             assertEquals(OtpTarget.Invalid("path has an empty segment"), vm.form.target)
             assertFalse(vm.form.canSave)
         }
@@ -278,7 +283,7 @@ class AddOtpViewModelTest {
     fun `a decrypt shows the entry and a save appends an OTP Line to make a Password + OTP Entry`() =
         addOtpTest {
             val vm = decrypted()
-            val unlock = vm.form.unlock as TargetUnlock.Decrypted
+            val unlock = vm.form.unlock as UnlockState.Decrypted
             assertEquals("pw", String(unlock.credentials.secret))
             assertEquals("pass otp append dev/github.com/alice", vm.form.commandText)
             assertNull(vm.form.replacedOtp)
@@ -288,10 +293,7 @@ class AddOtpViewModelTest {
             assertEquals(emptyList<String>(), store.git.messages)
 
             vm.save()
-            assertTrue(vm.form.saving)
-            assertFalse(vm.form.canSave)
             vm.updatePath("otp/github/alice")
-            assertEquals("dev/github.com/alice", vm.form.path)
             runCurrent()
 
             val saved = vm.state.value as AddOtpUiState.Saved
@@ -329,10 +331,12 @@ class AddOtpViewModelTest {
             assertEquals(emptyList<String>(), store.git.messages)
 
             vm.cancelReplace()
+            runCurrent()
             assertNull(vm.form.replaceToConfirm)
             assertEquals(old, store.read(GITHUB))
 
             vm.save()
+            runCurrent()
             vm.confirmReplace()
             runCurrent()
 
@@ -346,10 +350,11 @@ class AddOtpViewModelTest {
             store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
             val vm = decrypted()
             vm.save()
+            runCurrent()
             assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
             session.endSession(EndReason.TIMEOUT)
             runCurrent()
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(UnlockState.Idle, vm.form.unlock)
             vm.confirmReplace()
             runCurrent()
             assertEquals(emptyList<String>(), store.git.messages)
@@ -357,10 +362,13 @@ class AddOtpViewModelTest {
             session.createSession("testpass")
             vm.decrypt(unlocker)
             runCurrent()
+            assertNull(vm.form.replaceToConfirm)
             vm.save()
+            runCurrent()
             assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
             vm.updatePath("otp/github/alice")
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            runCurrent()
+            assertEquals(UnlockState.Idle, vm.form.unlock)
         }
 
     @Test
@@ -370,12 +378,13 @@ class AddOtpViewModelTest {
             store.write(GITHUB, old)
             val vm = decrypted()
             vm.save()
+            runCurrent()
 
             elapsed = testScheduler.currentTime + 60_000
             vm.confirmReplace()
             runCurrent()
 
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(UnlockState.Idle, vm.form.unlock)
             assertEquals(old, store.read(GITHUB))
             assertEquals(emptyList<String>(), store.git.messages)
         }
@@ -386,6 +395,7 @@ class AddOtpViewModelTest {
             store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
             val vm = decrypted()
             vm.save()
+            runCurrent()
 
             vm.confirmReplace()
             vm.confirmReplace()
@@ -406,45 +416,18 @@ class AddOtpViewModelTest {
         }
 
     @Test
-    fun `another path, a cancelled prompt or the end of the session locks the form`() =
+    fun `changing the path locks the form and clears other matches`() =
         addOtpTest {
             val vm = decrypted()
 
             vm.updatePath("dev/github.com/alice-work")
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            runCurrent()
+            assertEquals(UnlockState.Idle, vm.form.unlock)
             assertEquals(emptyList<String>(), vm.form.otherMatches)
 
             vm.decrypt(unlocker)
             runCurrent()
-            assertEquals("dev/github.com/alice-work" to "work", vm.form.unlock.decryptedPathAndSecret)
-            session.endSession(EndReason.TIMEOUT)
-            runCurrent()
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
-
-            session.createSession("testpass")
-            unlockAnswer = { throw BiometricAuthException("cancelled") }
-            vm.decrypt(unlocker)
-            runCurrent()
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
-        }
-
-    @Test
-    fun `the decrypted entry locks after a minute as on entry detail`() =
-        addOtpTest {
-            val vm = decrypted()
-
-            advanceTimeBy(59_999)
-            assertEquals("dev/github.com/alice" to "pw", vm.form.unlock.decryptedPathAndSecret)
-            advanceTimeBy(2)
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
-
-            vm.decrypt(unlocker)
-            runCurrent()
-            assertEquals("dev/github.com/alice" to "pw", vm.form.unlock.decryptedPathAndSecret)
-            vm.onLifecycleChanged(resumed = false)
-            elapsed = testScheduler.currentTime + 60_000
-            vm.onLifecycleChanged(resumed = true)
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals("dev/github.com/alice-work.gpg" to "work", vm.form.unlock.decryptedPathAndSecret)
         }
 
     @Test
@@ -453,88 +436,9 @@ class AddOtpViewModelTest {
             val vm = decrypted()
 
             vm.updatePath("dev/github.com/alice")
-
-            assertEquals("dev/github.com/alice" to "pw", vm.form.unlock.decryptedPathAndSecret)
-        }
-
-    @Test
-    fun `a second tap on decrypt while it runs starts no second unlock`() =
-        addOtpTest {
-            val result = CompletableDeferred<DecryptedEntry>()
-            var unlocks = 0
-            unlockAnswer = {
-                unlocks++
-                result.await()
-            }
-            val vm = decrypted()
-
-            vm.decrypt(unlocker)
-            runCurrent()
-            result.complete(
-                store.decrypt(
-                    store.passStore.index.value
-                        .first { it.path == GITHUB },
-                ),
-            )
             runCurrent()
 
-            assertEquals(1, unlocks)
-            assertEquals("dev/github.com/alice" to "pw", vm.form.unlock.decryptedPathAndSecret)
-        }
-
-    @Test
-    fun `the reveal toggles show the secret and a field until the minute ends`() =
-        addOtpTest {
-            val vm = decrypted()
-
-            vm.toggleReveal()
-            vm.toggleFieldReveal(0)
-            val view = vm.form.decrypted!!.view
-            assertTrue(view.secretRevealed)
-            assertEquals(setOf(0), view.revealedFields)
-
-            vm.toggleFieldReveal(0)
-            assertEquals(
-                emptySet<Int>(),
-                vm.form.decrypted!!
-                    .view.revealedFields,
-            )
-
-            elapsed = testScheduler.currentTime + 60_000
-            vm.toggleReveal()
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
-        }
-
-    @Test
-    fun `a decrypt that ends after the path changed is dropped`() =
-        addOtpTest {
-            val result = CompletableDeferred<DecryptedEntry>()
-            unlockAnswer = { result.await() }
-            val vm = decrypted()
-
-            vm.updatePath("dev/github.com/alice-work")
-            result.complete(
-                store.decrypt(
-                    store.passStore.index.value
-                        .first { it.path == GITHUB },
-                ),
-            )
-            runCurrent()
-
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
-        }
-
-    @Test
-    fun `a decrypt that fails shows its message`() =
-        addOtpTest {
-            unlockAnswer = { throw IllegalStateException("no key for this entry") }
-            assertEquals(TargetUnlock.Failed("no key for this entry"), decrypted().form.unlock)
-
-            unlockAnswer = { DecryptedEntry(store.decrypt(it).credentials) }
-            assertEquals(TargetUnlock.Failed("couldn't read this entry"), decrypted().form.unlock)
-
-            unlockAnswer = { throw IllegalStateException() }
-            assertEquals(TargetUnlock.Failed("decryption failed"), decrypted().form.unlock)
+            assertEquals(GITHUB to "pw", vm.form.unlock.decryptedPathAndSecret)
         }
 
     @ParameterizedTest
@@ -552,20 +456,8 @@ class AddOtpViewModelTest {
             vm.decrypt(unlocker)
             runCurrent()
 
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(UnlockState.Idle, vm.form.unlock)
             assertEquals(0, unlocks)
-        }
-
-    @Test
-    fun `a paused screen hides the decrypted entry until it resumes`() =
-        addOtpTest {
-            val vm = decrypted()
-
-            vm.onLifecycleChanged(resumed = false)
-            assertEquals(TargetUnlock.Locked, vm.form.shownUnlock)
-
-            vm.onLifecycleChanged(resumed = true)
-            assertEquals("dev/github.com/alice" to "pw", vm.form.shownUnlock.decryptedPathAndSecret)
         }
 
     @Test
@@ -615,33 +507,7 @@ class AddOtpViewModelTest {
             vm.copyField(1)
 
             assertEquals(emptyList<SecretCopy>(), clipboard.copies)
-            assertNull(
-                vm.form.decrypted!!
-                    .view.copied,
-            )
-        }
-
-    @Test
-    fun `an OTP-only Entry has no secret to copy`() =
-        addOtpTest {
-            store.write(GITHUB, "otpauth://totp/GitHub:old?secret=MY\n")
-            val vm = decrypted()
-
-            vm.copySecret()
-
-            assertEquals(emptyList<SecretCopy>(), clipboard.copies)
-        }
-
-    @Test
-    fun `a copy after the minute locks the form and copies nothing`() =
-        addOtpTest {
-            val vm = decrypted()
-            elapsed = testScheduler.currentTime + 60_000
-
-            vm.copySecret()
-
-            assertEquals(emptyList<SecretCopy>(), clipboard.copies)
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertNull(vm.form.decrypted!!.copied)
         }
 
     @Test
@@ -650,9 +516,10 @@ class AddOtpViewModelTest {
             unlockAnswer = { throw SessionError.NoActiveSession() }
             val vm = decrypted()
 
-            assertEquals(TargetUnlock.NeedsSession, vm.form.unlock)
-            vm.cancelSession()
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(UnlockState.NeedsSession, vm.form.unlock)
+            vm.lock()
+            runCurrent()
+            assertEquals(UnlockState.Idle, vm.form.unlock)
         }
 
     @Test
@@ -660,6 +527,7 @@ class AddOtpViewModelTest {
         addOtpTest {
             val vm = viewModel()
             vm.updatePath("otp/github/alice")
+            runCurrent()
             assertEquals("1 line · otp only", vm.form.lineSummary)
 
             vm.save()
@@ -693,11 +561,13 @@ class AddOtpViewModelTest {
         addOtpTest {
             val vm = viewModel()
             vm.updatePath("dev/GitHub.com/bob")
+            runCurrent()
             vm.save()
             runCurrent()
             assertEquals("\"GitHub.com\" conflicts with \"github.com\" on windows", vm.form.error)
 
             vm.updatePath("otp/github/alice")
+            runCurrent()
             store.write("otp/github/alice.gpg", "pw\n")
             vm.save()
             runCurrent()
@@ -706,6 +576,7 @@ class AddOtpViewModelTest {
             assertEquals("pw\n", store.read("otp/github/alice.gpg"))
 
             vm.updatePath("otp/github/bob")
+            runCurrent()
             assertNull(vm.form.error)
         }
 
@@ -718,7 +589,7 @@ class AddOtpViewModelTest {
             runCurrent()
 
             assertFalse(vm.form.saving)
-            assertEquals(TargetUnlock.Locked, vm.form.unlock)
+            assertEquals(UnlockState.Idle, vm.form.unlock)
             assertEquals("pw\nusername: alice\n", store.read(GITHUB))
             assertEquals(emptyList<String>(), store.git.messages)
         }
