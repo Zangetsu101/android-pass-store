@@ -261,7 +261,7 @@ internal fun CustomizePanel(
                         Chip(
                             label = set.label,
                             active = set in settings.sets,
-                            kind = ChipKind.Toggle,
+                            kind = ChipKind.Checkbox,
                             enabled = enabled,
                             onClick = { onChange(settings.toggle(set)) },
                             modifier = Modifier.weight(1f),
@@ -318,7 +318,7 @@ private fun LengthControls(
             Chip(
                 label = if (length == DEFAULT_LENGTH) "$length*" else "$length",
                 active = settings.length == length,
-                kind = ChipKind.Choice,
+                kind = ChipKind.RadioButton,
                 enabled = enabled,
                 onClick = { onChange(settings.withLength(length)) },
                 modifier = Modifier.weight(1f),
@@ -370,7 +370,7 @@ private fun SymbolControls(
             Chip(
                 label = label,
                 active = settings.symbols == symbols,
-                kind = ChipKind.Choice,
+                kind = ChipKind.RadioButton,
                 enabled = enabled,
                 onClick = { onChange(settings.withSymbols(symbols)) },
                 fontSize = 10.sp,
@@ -405,11 +405,8 @@ private fun StepButton(
 }
 
 private enum class ChipKind {
-    /** One of several options that the user can turn on or off on their own, like a checkbox. */
-    Toggle,
-
-    /** One option of a group where at most one option is active, like a radio button. */
-    Choice,
+    Checkbox,
+    RadioButton,
 }
 
 @Composable
@@ -431,11 +428,11 @@ private fun Chip(
                 .clip(PassShapes.extraSmall)
                 .then(
                     when (kind) {
-                        ChipKind.Toggle -> {
+                        ChipKind.Checkbox -> {
                             Modifier.toggleable(value = active, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
                         }
 
-                        ChipKind.Choice -> {
+                        ChipKind.RadioButton -> {
                             Modifier.selectable(selected = active, enabled = enabled, role = Role.RadioButton, onClick = onClick)
                         }
                     },
