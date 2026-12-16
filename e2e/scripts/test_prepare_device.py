@@ -31,7 +31,7 @@ elif args == ['shell', 'dumpsys', 'fingerprint']:
 elif args[:3] == ['shell', 'getprop', 'ro.kernel.qemu']:
     print(1)
 elif args[:3] == ['shell', 'locksettings', 'verify']:
-    sys.exit(0 if (mode in ('fresh', 'enrollment-fails', 'no-enrollment', 'delayed-console') and '--old' not in args) or (mode == 'existing-pin' and '--old' in args) else 1)
+    sys.exit(0 if (mode in ('fresh', 'enrollment-fails', 'no-enrollment', 'delayed-console', 'sensor-stuck-once', 'sensor-stuck') and '--old' not in args) or (mode == 'existing-pin' and '--old' in args) else 1)
 '''
 
 MAESTRO = r'''#!/usr/bin/env python3
@@ -42,7 +42,11 @@ with (root / 'calls').open('a') as log:
 with (root / 'maestro-args').open('a') as log:
     log.write(' '.join(sys.argv[1:]) + '\n')
 if sys.argv[-1].endswith('find_fingerprint_sensor.yaml'):
-    sys.exit(0)
+    failures = {'sensor-stuck-once': 1, 'sensor-stuck': 3}.get(os.environ['FAKE_MODE'], 0)
+    attempt = root / 'sensor-attempts'
+    count = int(attempt.read_text()) + 1 if attempt.exists() else 1
+    attempt.write_text(str(count))
+    sys.exit(1 if count <= failures else 0)
 if sys.argv[-1].endswith('await_fingerprint_enrollment.yaml'):
     (root / 'actual-enrollment').touch()
     sys.exit(0)
@@ -130,6 +134,22 @@ class DeviceSetupTest(unittest.TestCase):
         self.assertEqual(stages[0].count('emu finger touch 1'), 0)
         self.assertEqual(stages[1].count('emu finger touch 1'), 1)
         self.assertIn('emu finger remove', stages[1])
+
+    def test_stuck_sensor_discovery_restarts_settings_and_tries_again(self):
+        result, calls, maestro_args = self.run_setup('sensor-stuck-once')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        discovery = [args for args in maestro_args if args.endswith('find_fingerprint_sensor.yaml')]
+        self.assertEqual(len(discovery), 2)
+        self.assertNotIn('--no-reinstall-driver', discovery[0])
+        self.assertIn('--no-reinstall-driver', discovery[1])
+        self.assertEqual(calls.count('shell am force-stop com.android.settings'), 2)
+        self.assertEqual(calls.count('shell am start -a android.settings.FINGERPRINT_ENROLL'), 2)
+
+    def test_sensor_discovery_fails_after_three_attempts(self):
+        result, calls, maestro_args = self.run_setup('sensor-stuck')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(maestro_args), 3)
+        self.assertNotIn('emu finger touch 1', calls)
 
     def test_unknown_diagnostics_fail_without_modifying_device(self):
         result, calls, _ = self.run_setup('unknown')
