@@ -77,6 +77,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 ./gradlew e2e -Pflow=note_fields
 ./gradlew e2e -Pflow=new_card
 ./gradlew e2e -Pflow=delete_entry
+./gradlew e2e -Pflow=session_force_stop
 
 # Build, install, and push fixture keys only
 ./gradlew e2eInstall
@@ -119,6 +120,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `new_card` | Add a card outside `cards/`, fix the path with `add cards/`, add `cvv:` and `expiry:` lines, then open the entry and check the card view |
 | `delete_entry` | Cancel a delete, then confirm it. Check that Home removes the entry and shows the rejected push. |
 | `add_otp` | Open an `hotp` link and check its error. Open a second link that matches `alex.dev`, rotate the device, and check that the form keeps that link. Add its otp after the passphrase and a decrypt. Then save a third link as a new OTP-only Entry. Replace the OTP Line of `alex.dev` through the confirmation dialog, after one cancel. Check entry detail after each save |
+| `session_force_stop` | Start a session and decrypt `alex.dev`. Force-stop the app, open it again, and check that the entry decrypts with no new session |
 
 Every scenario starts with fresh onboarding; suite order does not matter. Add future
 scenarios to `scenarios/` and call `shared/setup_store.yaml` with `KEY_FILE` and
