@@ -24,7 +24,7 @@ appId: com.zangetsu101.pass
 - assertVisible: "excellent · 210 bits"
 - assertVisible: "reset"
 - takeScreenshot: "27-customize-32"
-# The chips report their state as checked. Maestro matches text without case,
+# The chips report their state as checked. Maestro ignores case,
 # so these checks use chips that no other label matches, such as "0–9" and not "A–Z".
 - assertVisible:
     checked: true
