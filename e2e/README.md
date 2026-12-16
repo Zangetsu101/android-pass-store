@@ -135,7 +135,7 @@ These are public test keys: never grant them access to private stores.
 
 ## GitHub Actions
 
-`.github/workflows/e2e.yml` runs on pushes to `main` (including merges) and manual dispatch.
+`.github/workflows/e2e.yml` runs on pull requests, on pushes to `main` (including merges), and on manual dispatch.
 A `build` job runs the script safeguard checks and builds the debug APK once, then uploads it
 to five parallel `maestro` shard jobs. Each shard boots an API 36 emulator with KVM, installs
 the APK directly via `e2e/scripts/install.sh`, and runs `e2e/scripts/run.sh --shard <n>/5`
