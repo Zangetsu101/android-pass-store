@@ -97,23 +97,26 @@ internal fun EntryDetailScreen(
     onSessionRequired: () -> Unit,
 ) {
     val liveState = viewModel.state.collectAsState().value
-    // The screen keeps its last state while it animates out. Without this, lock() and the pause of the
-    // leaving entry show the locked state during the exit transition.
-    var stateOnLeave by remember { mutableStateOf<EntryDetailUiState?>(null) }
-    val state = stateOnLeave ?: liveState
+    // Navigation 3 keeps the leaving entry composed and pauses it during the exit transition.
+    var frozenState by remember { mutableStateOf<EntryDetailUiState?>(null) }
+    val state = frozenState ?: liveState
     val activity = LocalActivity.current as FragmentActivity
     val unlocker = LocalEntryUnlocker.current
 
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
-        if (!deleting) {
-            stateOnLeave = liveState
+        if (!deleting && frozenState == null) {
+            frozenState = liveState
             viewModel.lock()
             onBack()
         }
     }
 
-    OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
+    OnResumedChanged(viewModel) { resumed ->
+        // A new visit can reuse the composition of the leaving entry.
+        if (resumed) frozenState = null
+        viewModel.onLifecycleChanged(resumed)
+    }
     DisposableEffect(viewModel, activity) {
         onDispose { viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations) }
     }
