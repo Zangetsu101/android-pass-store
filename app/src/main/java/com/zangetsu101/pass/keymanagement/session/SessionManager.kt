@@ -62,7 +62,7 @@ class SessionManager
                 endSession(EndReason.MANUAL)
                 return
             }
-            val timeoutMs = runBlocking { appPreferences.sessionTimeoutMinutes.first() } * 60_000L
+            val timeoutMs = runBlocking { timeoutMs() }
             val remainingMs = timeoutMs - (clock.millis() - lastTouched)
             if (timeoutMs > 0L && remainingMs <= 0L) {
                 endSession(EndReason.TIMEOUT)
@@ -101,12 +101,14 @@ class SessionManager
             sessionTimer.start()
             timeoutJob?.cancel()
             scope.launch {
-                val timeoutMs = appPreferences.sessionTimeoutMinutes.first() * 60_000L
+                val timeoutMs = timeoutMs()
                 if (timeoutMs <= 0L) return@launch
                 appPreferences.setSessionLastTouched(clock.millis())
                 startTimeout(timeoutMs)
             }
         }
+
+        private suspend fun timeoutMs() = appPreferences.sessionTimeoutMinutes.first() * 60_000L
 
         private fun startTimeout(delayMs: Long) {
             timeoutJob?.cancel()
