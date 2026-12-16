@@ -27,7 +27,7 @@ internal fun EntryScreenHost(
     entryWriter: EntryWriter,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val unlocker = remember(activity, decryption) { EntryUnlocker { entry -> decryption.decryptForEntryDetail(entry, activity) } }
+    val unlocker = remember(activity, decryption) { EntryUnlocker { entry -> decryption.decrypt(entry, activity) } }
     CompositionLocalProvider(LocalEntryUnlocker provides unlocker) {
         PassTheme {
             val snackbar = remember { SnackbarHostState() }

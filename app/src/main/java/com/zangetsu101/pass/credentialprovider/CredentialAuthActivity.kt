@@ -57,13 +57,13 @@ class CredentialAuthActivity : FragmentActivity() {
     private fun authenticate(entry: PassEntry) {
         lifecycleScope.launch {
             try {
-                val creds = decryption.decrypt(entry, this@CredentialAuthActivity)
-                if (creds.secret.isEmpty()) {
+                val decrypted = decryption.decrypt(entry, this@CredentialAuthActivity)
+                if (decrypted.text.secret.isEmpty()) {
                     setResult(RESULT_CANCELED)
                     finish()
                     return@launch
                 }
-                val credential = PasswordCredential(creds.username, String(creds.secret))
+                val credential = PasswordCredential(decrypted.username, decrypted.text.login.password)
 
                 val resultData = Intent()
                 PendingIntentHandler.setGetCredentialResponse(

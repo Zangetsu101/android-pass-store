@@ -36,17 +36,18 @@ class DecryptionImplTest {
     private val activity = mockk<FragmentActivity>()
 
     @Test
-    fun `decryptForEntryDetail keeps the original text and the digest of the ciphertext`() =
+    fun `decrypt keeps the original text and the digest of the ciphertext`() =
         runTest {
             val plaintext = "password\r\nnotes  \r\notpauth://invalid\r\n"
             val entry = entry("alice.gpg", encrypt("alice.gpg", plaintext))
             val digest = MessageDigest.getInstance("SHA-256").digest(entry.encryptedFile.readBytes())
 
-            val decrypted = decryption.decryptForEntryDetail(entry, activity)
+            val decrypted = decryption.decrypt(entry, activity)
 
-            assertEquals("notes", decrypted.credentials.notes)
-            assertEquals(plaintext, decrypted.rawEntry.plaintext)
-            assertArrayEquals(digest, decrypted.rawEntry.ciphertextDigest)
+            assertEquals("notes  ", decrypted.text.notes)
+            assertEquals(plaintext, decrypted.text.login.edit(decrypted.text.login.password, decrypted.text.notes))
+            assertArrayEquals(digest, decrypted.ciphertextDigest)
+            assertEquals("DecryptedEntry(alice.gpg)", decrypted.toString())
         }
 
     @Test
@@ -54,9 +55,11 @@ class DecryptionImplTest {
         runTest {
             val entry = entry("github.com.gpg", encrypt("github.com.gpg", "password123\nurl: https://github.com\nlogin: dave\n"))
 
-            val credentials = decryption.decrypt(entry, activity)
+            val decrypted = decryption.decrypt(entry, activity)
 
-            assertEquals(Credentials("password123".toCharArray(), "url: https://github.com\nlogin: dave", "dave"), credentials)
+            assertEquals("password123", decrypted.text.login.password)
+            assertEquals("url: https://github.com\nlogin: dave", decrypted.text.notes)
+            assertEquals("dave", decrypted.username)
         }
 
     @Test

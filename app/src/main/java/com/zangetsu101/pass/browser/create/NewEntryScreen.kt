@@ -105,7 +105,7 @@ internal fun NewEntryScreen(
                 Spacer(Modifier.height(20.dp))
                 if (draft.type == EntryType.Card) {
                     CardNumberField(
-                        digits = draft.cardNumber,
+                        number = draft.cardNumber,
                         enabled = enabled,
                         onChange = {
                             edited = true

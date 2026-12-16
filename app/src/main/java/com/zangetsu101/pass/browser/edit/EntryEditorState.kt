@@ -3,11 +3,10 @@ package com.zangetsu101.pass.browser.edit
 
 import com.zangetsu101.pass.browser.editor.PassCommand
 import com.zangetsu101.pass.browser.editor.SavePlan
-import com.zangetsu101.pass.decryption.EntryEditSource
+import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.passstore.EntryType
-import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
 import com.zangetsu101.pass.passstore.cardNumberDigits
 import com.zangetsu101.pass.passstore.type
@@ -25,9 +24,9 @@ internal sealed interface SecretDraft {
     }
 
     data class CardNumber(
-        val digits: String,
+        val number: String,
     ) : SecretDraft {
-        override val secret get() = digits
+        override val secret get() = number
 
         override fun toString() = "SecretDraft.CardNumber"
     }
@@ -35,7 +34,7 @@ internal sealed interface SecretDraft {
 
 internal data class EntryEditorState(
     val path: String,
-    val source: EntryEditSource,
+    val source: DecryptedEntry,
     val secretDraft: SecretDraft,
     val notes: String,
     val saving: Boolean = false,
@@ -48,25 +47,22 @@ internal data class EntryEditorState(
                 is SecretDraft.Password -> EntryType.Login
                 is SecretDraft.CardNumber -> EntryType.Card
             }
-    private val originalSecret get() = source.entry.secret
-    val secretChanged: Boolean get() = secret != if (type == EntryType.Card) cardNumberDigits(originalSecret) else originalSecret
-    val notesChanged: Boolean get() = notes != source.entry.notes
+    val secretChanged: Boolean get() = secret != source.secret
+    val notesChanged: Boolean get() = notes != source.text.notes
 
     val plan: SavePlan
         get() {
             val password = (secretDraft as? SecretDraft.Password)?.draft
-            // An unchanged secret keeps its original form, such as a card number with spaces.
-            val secretToSave = if (secretChanged) secret else originalSecret
             // `pass generate -i` changes only line 1, so a save that also changes the notes is a `pass edit`.
             return if (password != null && password.generated && secretChanged && !notesChanged) {
-                SavePlan(PassCommand.generateInPlace(path, password.settings), PasswordSource.Generated, secretToSave)
+                SavePlan(PassCommand.generateInPlace(path, password.settings), PasswordSource.Generated, secret)
             } else {
-                SavePlan(PassCommand.insert(path, multiline = true, force = true), PasswordSource.Given, secretToSave)
+                SavePlan(PassCommand.insert(path, multiline = true, force = true), PasswordSource.Given, secret)
             }
         }
 
     val changed: Boolean get() = secretChanged || notesChanged
-    val hasOtp: Boolean get() = source.entry.hasOtp
+    val hasOtp: Boolean get() = source.text.hasOtp
 
     fun updatePassword(password: String) = updatePasswordDraft { it.type(password) }
 
@@ -90,7 +86,7 @@ internal data class EntryEditorState(
     fun updateNotes(notes: String) = copy(notes = notes, error = null)
 
     fun validationError(): String? =
-        if (plan.secret.isEmpty() && originalSecret.isNotEmpty()) "${type.secretLabel} cannot be empty" else null
+        if (plan.secret.isEmpty() && source.secret.isNotEmpty()) "${type.secretLabel} cannot be empty" else null
 
     private fun updatePasswordDraft(update: (PasswordDraft) -> PasswordDraft): EntryEditorState {
         val password = secretDraft as? SecretDraft.Password ?: return this
@@ -100,23 +96,14 @@ internal data class EntryEditorState(
     override fun toString(): String = "EntryEditorState"
 
     companion object {
-        fun from(
-            entry: PassEntry,
-            source: EntryEditSource,
-        ): EntryEditorState {
-            val editable = source.entry
+        fun from(source: DecryptedEntry): EntryEditorState {
             val secret =
-                if (entry.type == EntryType.Card) {
-                    SecretDraft.CardNumber(cardNumberDigits(editable.secret))
+                if (source.entry.isCard) {
+                    SecretDraft.CardNumber(source.secret)
                 } else {
-                    SecretDraft.Password(PasswordDraft(editable.secret))
+                    SecretDraft.Password(PasswordDraft(source.secret))
                 }
-            return EntryEditorState(
-                entry.path.removeSuffix(".gpg"),
-                source,
-                secret,
-                editable.notes,
-            )
+            return EntryEditorState(source.entry.path.removeSuffix(".gpg"), source, secret, source.text.notes)
         }
     }
 }

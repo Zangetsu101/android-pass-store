@@ -144,38 +144,3 @@ class CardYearDigitsTest {
         assertNull(cardYearDigits(listOf("maxlength" to "x")))
     }
 }
-
-class CardExpiryTest {
-    @Test
-    fun `parses month and year in short and long forms`() {
-        assertEquals(CardExpiry("12", "2027"), parseCardExpiry("12/27"))
-        assertEquals(CardExpiry("12", "2027"), parseCardExpiry("12/2027"))
-        assertEquals(CardExpiry("03", "2027"), parseCardExpiry("3/27"))
-        assertEquals(CardExpiry("01", "2027"), parseCardExpiry("01/27"))
-        assertEquals(CardExpiry("03", "2027"), parseCardExpiry(" 03 - 2027 "))
-    }
-
-    @Test
-    fun `rejects values that are not an expiry`() {
-        assertNull(parseCardExpiry("1227"))
-        assertNull(parseCardExpiry("13/27"))
-        assertNull(parseCardExpiry("00/27"))
-        assertNull(parseCardExpiry("12/123"))
-        assertNull(parseCardExpiry("ab/cd"))
-    }
-
-    @Test
-    fun `formats the year for the field length`() {
-        val expiry = CardExpiry("03", "2027")
-        assertEquals("27", expiry.yearText(2))
-        assertEquals("2027", expiry.yearText(4))
-        assertEquals("2027", expiry.yearText(null))
-    }
-
-    @Test
-    fun `formats the date for the field length`() {
-        val expiry = CardExpiry("03", "2027")
-        assertEquals("03/27", expiry.dateText(2))
-        assertEquals("03/2027", expiry.dateText(4))
-    }
-}

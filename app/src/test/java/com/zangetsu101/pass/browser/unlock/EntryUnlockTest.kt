@@ -5,14 +5,13 @@ import com.zangetsu101.pass.browser.platform.EntryUnlocker
 import com.zangetsu101.pass.browser.platform.FakeBrowserClock
 import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
 import com.zangetsu101.pass.browser.platform.SecretCopy
-import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.decryption.DecryptionError
-import com.zangetsu101.pass.decryption.RawEntry
 import com.zangetsu101.pass.keymanagement.session.BiometricAuthException
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.keymanagement.session.SessionState
+import com.zangetsu101.pass.passstore.EntryText
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.testing.FakeSessionOperations
 import kotlinx.coroutines.CompletableDeferred
@@ -49,14 +48,14 @@ class EntryUnlockTest {
 
     private val entryA = PassEntry("example.com/alice.gpg", "example.com", "alice", File("example.com/alice.gpg"))
     private val entryB = PassEntry("example.com/bob.gpg", "example.com", "bob", File("example.com/bob.gpg"))
-    private val credentialsA = Credentials("p4ssw0rd".toCharArray(), "private notes\nusername: alice\npin: 4821\ncvv: 123", "alice")
-    private val credentialsB = Credentials("other-pw".toCharArray(), "", "bob")
+    private val card = PassEntry("cards/visa.gpg", null, "visa", File("cards/visa.gpg"), isCard = true)
+    private val decryptedA = decrypted(entryA, "p4ssw0rd\nprivate notes\nusername: alice\npin: 4821\ncvv: 123")
+    private val decryptedB = decrypted(entryB, "other-pw\n")
 
-    private fun decryptedEntry(
-        credentials: Credentials = credentialsA,
-        plaintext: String = "p4ssw0rd\nprivate notes\nusername: alice\npin: 4821\ncvv: 123",
-        digest: ByteArray = byteArrayOf(1, 2, 3),
-    ) = DecryptedEntry(credentials, RawEntry(plaintext, digest))
+    private fun decrypted(
+        entry: PassEntry,
+        plaintext: String,
+    ) = DecryptedEntry(entry, EntryText.read(plaintext), byteArrayOf(1, 2, 3))
 
     private fun TestScope.createUnlock(
         resumed: Boolean = true,
@@ -76,13 +75,13 @@ class EntryUnlockTest {
     fun `a successful decrypt holds the entry and carries its path`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
-            val unlocker = EntryUnlocker { decryptedEntry() }
+            val unlocker = EntryUnlocker { decryptedA }
 
             unlock.decrypt(entryA, unlocker)
             assertEquals(UnlockState.Decrypting, unlock.state.value)
             runCurrent()
 
-            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedA), unlock.state.value)
             assertEquals("Decrypted(${entryA.path})", unlock.state.value.toString())
             assertFalse("p4ssw0rd" in unlock.state.value.toString() || "private notes" in unlock.state.value.toString())
         }
@@ -140,11 +139,11 @@ class EntryUnlockTest {
             unlock.decrypt(entryA, unlocker)
             unlock.decrypt(entryA, unlocker)
             runCurrent()
-            result.complete(decryptedEntry())
+            result.complete(decryptedA)
             runCurrent()
 
             assertEquals(1, calls)
-            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedA), unlock.state.value)
         }
 
     @Test
@@ -154,7 +153,7 @@ class EntryUnlockTest {
                 EntryUnlocker {
                     withContext(NonCancellable) {
                         delay(1_000)
-                        decryptedEntry()
+                        decryptedA
                     }
                 }
             val unlock = createUnlock()
@@ -187,13 +186,13 @@ class EntryUnlockTest {
             runCurrent()
             unlock.decrypt(entryB, unlocker)
             runCurrent()
-            resultA.complete(decryptedEntry(credentialsA))
+            resultA.complete(decryptedA)
             runCurrent()
             assertEquals(UnlockState.Decrypting, unlock.state.value)
 
-            resultB.complete(decryptedEntry(credentialsB, plaintext = "other-pw\n"))
+            resultB.complete(decryptedB)
             runCurrent()
-            assertEquals(UnlockState.Decrypted(entryB.path, credentialsB), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedB), unlock.state.value)
         }
 
     @Test
@@ -242,7 +241,7 @@ class EntryUnlockTest {
             var locks = 0
             elapsed = 0L
             val unlock = createUnlock(onLock = { locks++ })
-            val unlocker = EntryUnlocker { decryptedEntry() }
+            val unlocker = EntryUnlocker { decryptedA }
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
@@ -275,11 +274,11 @@ class EntryUnlockTest {
     fun `entry auto-locks sixty seconds after decryption without ending the session`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
 
             advanceTimeBy(59_999)
-            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedA), unlock.state.value)
             advanceTimeBy(1)
             runCurrent()
 
@@ -295,7 +294,7 @@ class EntryUnlockTest {
                 entryA,
                 EntryUnlocker {
                     delay(10_000)
-                    decryptedEntry()
+                    decryptedA
                 },
             )
             runCurrent()
@@ -307,7 +306,7 @@ class EntryUnlockTest {
             unlock.copySecret("password")
             advanceTimeBy(9_999)
             assertEquals(
-                UnlockState.Decrypted(entryA.path, credentialsA, secretRevealed = true, copied = Copied.Secret),
+                UnlockState.Decrypted(decryptedA, secretRevealed = true, copied = Copied.Secret),
                 unlock.state.value,
             )
             advanceTimeBy(1)
@@ -320,7 +319,7 @@ class EntryUnlockTest {
     fun `any end of the session locks the entry even while paused`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
-            val unlocker = EntryUnlocker { decryptedEntry() }
+            val unlocker = EntryUnlocker { decryptedA }
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
@@ -345,7 +344,7 @@ class EntryUnlockTest {
             val unlocker =
                 EntryUnlocker {
                     calls++
-                    decryptedEntry()
+                    decryptedA
                 }
             elapsed = 0L
             val unlock = createUnlock()
@@ -358,7 +357,7 @@ class EntryUnlockTest {
 
             elapsed = 59_999L
             unlock.onLifecycleChanged(resumed = true)
-            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA, secretRevealed = true), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedA, secretRevealed = true), unlock.state.value)
             assertEquals(1, calls)
         }
 
@@ -369,7 +368,7 @@ class EntryUnlockTest {
             val unlock = createUnlock()
             val states = mutableListOf<UnlockState>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { unlock.state.collect { states += it } }
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
             unlock.onLifecycleChanged(resumed = false)
             states.clear()
@@ -385,20 +384,20 @@ class EntryUnlockTest {
     fun `an entry decrypted while paused shows only after resume`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             unlock.onLifecycleChanged(resumed = false)
             runCurrent()
             assertEquals(UnlockState.Idle, unlock.state.value)
 
             unlock.onLifecycleChanged(resumed = true)
-            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedA), unlock.state.value)
         }
 
     @Test
     fun `reveal toggles show and hide the secret and individual fields`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
 
             unlock.toggleReveal()
@@ -420,7 +419,7 @@ class EntryUnlockTest {
         runTest(testDispatcher) {
             clipboardTimeout.value = 12
             val unlock = createUnlock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
 
             unlock.copySecret("password")
@@ -446,7 +445,7 @@ class EntryUnlockTest {
     ) = runTest(testDispatcher) {
         clipboardTimeout.value = timeoutSeconds
         val unlock = createUnlock()
-        unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+        unlock.decrypt(entryA, EntryUnlocker { decryptedA })
         runCurrent()
 
         unlock.copySecret("password")
@@ -464,7 +463,7 @@ class EntryUnlockTest {
     ) = runTest(testDispatcher) {
         clipboardTimeout.value = timeoutSeconds
         val unlock = createUnlock()
-        unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+        unlock.decrypt(entryA, EntryUnlocker { decryptedA })
         runCurrent()
 
         unlock.copySecret("password")
@@ -479,7 +478,7 @@ class EntryUnlockTest {
         runTest(testDispatcher) {
             clipboardTimeout.value = 10
             val unlock = createUnlock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
 
             unlock.copySecret("password")
@@ -506,7 +505,7 @@ class EntryUnlockTest {
             val unlocker =
                 EntryUnlocker {
                     calls++
-                    decryptedEntry()
+                    decryptedA
                 }
             elapsed = 0L
             val unlock = createUnlock()
@@ -524,21 +523,21 @@ class EntryUnlockTest {
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(2, calls)
-            assertEquals(UnlockState.Decrypted(entryA.path, credentialsA), unlock.state.value)
+            assertEquals(UnlockState.Decrypted(decryptedA), unlock.state.value)
         }
 
     @Test
     fun `empty secret copies nothing and actions after the deadline lock without copying`() =
         runTest(testDispatcher) {
-            val emptySecret = credentialsA.copy(secret = CharArray(0))
+            val emptySecret = decrypted(entryA, "\nprivate notes\n")
             val unlock = createUnlock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry(emptySecret, plaintext = "\n") })
+            unlock.decrypt(entryA, EntryUnlocker { emptySecret })
             runCurrent()
             unlock.copySecret("password")
             assertTrue(clipboard.copies.isEmpty())
 
             unlock.lock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedEntry() })
+            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
             elapsed = 60_000L
             unlock.copySecret("password")
@@ -548,27 +547,27 @@ class EntryUnlockTest {
         }
 
     @Test
-    fun `editSource is available while unlocked and cleared on lock, deadline, or session end`() =
+    fun `the decrypted entry is available while unlocked and cleared on lock, deadline, or session end`() =
         runTest(testDispatcher) {
             elapsed = 0L
             val unlock = createUnlock()
-            val unlocker = EntryUnlocker { decryptedEntry() }
-            assertNull(unlock.editSource())
+            val unlocker = EntryUnlocker { decryptedA }
+            assertNull(unlock.decrypted())
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
-            val source = checkNotNull(unlock.editSource())
-            assertEquals("p4ssw0rd", source.entry.secret)
-            assertEquals("private notes\nusername: alice\npin: 4821\ncvv: 123", source.entry.notes)
+            val source = checkNotNull(unlock.decrypted()).source
+            assertEquals("p4ssw0rd", source.text.secret)
+            assertEquals("private notes\nusername: alice\npin: 4821\ncvv: 123", source.text.notes)
             assertArrayEquals(byteArrayOf(1, 2, 3), source.ciphertextDigest)
 
             unlock.lock()
-            assertNull(unlock.editSource())
+            assertNull(unlock.decrypted())
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             elapsed = 60_000L
-            assertNull(unlock.editSource())
+            assertNull(unlock.decrypted())
             assertEquals(UnlockState.Idle, unlock.state.value)
 
             elapsed = 0L
@@ -576,6 +575,30 @@ class EntryUnlockTest {
             runCurrent()
             session.endSession(EndReason.TIMEOUT)
             runCurrent()
-            assertNull(unlock.editSource())
+            assertNull(unlock.decrypted())
+        }
+
+    @Test
+    fun `a copy of a card number written with spaces gives the digits`() =
+        runTest(testDispatcher) {
+            val unlock = createUnlock()
+            unlock.decrypt(card, EntryUnlocker { decrypted(card, "4532 0151 1283 0366\ncvv: 123\n") })
+            runCurrent()
+
+            unlock.copySecret("card number")
+
+            assertEquals("4532015112830366", clipboard.copies.single().value)
+        }
+
+    @Test
+    fun `a copy of a card with text on line 1 gives the text as written`() =
+        runTest(testDispatcher) {
+            val unlock = createUnlock()
+            unlock.decrypt(card, EntryUnlocker { decrypted(card, "see the notes\ncvv: 123\n") })
+            runCurrent()
+
+            unlock.copySecret("card number")
+
+            assertEquals("see the notes", clipboard.copies.single().value)
         }
 }

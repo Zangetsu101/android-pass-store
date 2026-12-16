@@ -2,12 +2,11 @@
 package com.zangetsu101.pass.testing
 
 import com.zangetsu101.pass.decryption.DecryptedEntry
-import com.zangetsu101.pass.decryption.RawEntry
 import com.zangetsu101.pass.decryption.ciphertextDigest
-import com.zangetsu101.pass.decryption.parseCredentials
 import com.zangetsu101.pass.keymanagement.GpgPrivateKey
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStoreImpl
 import com.zangetsu101.pass.passstore.EntryEncryption
+import com.zangetsu101.pass.passstore.EntryText
 import com.zangetsu101.pass.passstore.EntryWriter
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PassStoreImpl
@@ -59,11 +58,10 @@ internal class TestPassStore(
     /** Decrypts the file at [path]. */
     fun read(path: String): String = decryptFile(File(root, path).readBytes())
 
-    /** Decrypts [entry] as the decryption for entry detail does, with the digest of the ciphertext on disk. */
+    /** Decrypts [entry] as `Decryption.decrypt` does, with the digest of the ciphertext on disk. */
     fun decrypt(entry: PassEntry): DecryptedEntry {
         val ciphertext = entry.encryptedFile.readBytes()
-        val plaintext = decryptFile(ciphertext)
-        return DecryptedEntry(parseCredentials(plaintext, entry.username), RawEntry(plaintext, ciphertext.ciphertextDigest()))
+        return DecryptedEntry(entry, EntryText.read(decryptFile(ciphertext)), ciphertext.ciphertextDigest())
     }
 
     private fun decryptFile(ciphertext: ByteArray): String {

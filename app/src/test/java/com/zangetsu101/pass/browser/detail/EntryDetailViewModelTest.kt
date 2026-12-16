@@ -9,14 +9,12 @@ import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
 import com.zangetsu101.pass.browser.platform.SecretCopy
 import com.zangetsu101.pass.browser.unlock.Copied
 import com.zangetsu101.pass.browser.unlock.UnlockState
-import com.zangetsu101.pass.decryption.Credentials
 import com.zangetsu101.pass.decryption.DecryptedEntry
-import com.zangetsu101.pass.decryption.RawEntry
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
-import com.zangetsu101.pass.otp.parseOtp
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.EntryText
 import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
@@ -69,15 +67,9 @@ class EntryDetailViewModelTest {
 
     private val entryWithNoFile = PassEntry("test/secret.gpg", "test", "secret", File("test/secret.gpg"))
 
-    private val fakeCredentials =
-        Credentials(
-            secret = "p4ssw0rd".toCharArray(),
-            notes = "private notes\ncvv: 123",
-            username = "user@example.com",
-        )
+    private fun fakeDecrypted(plaintext: String) = DecryptedEntry(entryWithNoFile, EntryText.read(plaintext), byteArrayOf(1, 2, 3))
 
-    private fun fakeDecrypted(credentials: Credentials = fakeCredentials) =
-        DecryptedEntry(credentials, RawEntry("p4ssw0rd\nprivate notes\ncvv: 123", byteArrayOf(1, 2, 3)))
+    private val fake = fakeDecrypted("p4ssw0rd\nprivate notes\ncvv: 123")
 
     @BeforeEach
     fun setUp() {
@@ -140,8 +132,8 @@ class EntryDetailViewModelTest {
     }
 
     private fun givenOtpEntry() {
-        val otp = parseOtp("otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
-        unlockAnswer = { fakeDecrypted(fakeCredentials.copy(otp = otp)) }
+        val decrypted = fakeDecrypted("p4ssw0rd\notpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ\nprivate notes\ncvv: 123")
+        unlockAnswer = { decrypted }
     }
 
     private val EntryDetailViewModel.draft get() = (state.value.mode as EntryDetailMode.EditEntry).draft
@@ -155,18 +147,11 @@ class EntryDetailViewModelTest {
             .last()
             .info
 
-    private fun credentials(
-        secret: String,
-        notes: String,
-        username: String = "alice",
-    ) = Credentials(secret.toCharArray(), notes, username)
-
     @Test
     fun `the header name is the file name before decryption and the Username Line after it`() {
-        val credentials = fakeCredentials.copy(username = "alice")
-
         assertEquals("secret", UnlockState.Idle.headerName(entryWithNoFile))
-        assertEquals("alice", UnlockState.Decrypted(entryWithNoFile.path, credentials).headerName(entryWithNoFile))
+        assertEquals("secret", UnlockState.Decrypted(fake).headerName(entryWithNoFile))
+        assertEquals("alice", UnlockState.Decrypted(fakeDecrypted("pw\nlogin: alice")).headerName(entryWithNoFile))
     }
 
     @Test
@@ -261,7 +246,7 @@ class EntryDetailViewModelTest {
         detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
-            unlockAnswer = { fakeDecrypted() }
+            unlockAnswer = { fake }
             val vm = createViewModel()
             val states = mutableListOf<EntryDetailUiState>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { states += it } }
@@ -378,7 +363,12 @@ class EntryDetailViewModelTest {
             assertEquals("newpassword\nnotes", store.read(LOGIN_PATH))
             assertEquals(listOf("Edit password for example.com/alice using editor."), store.git.messages)
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
-            assertEquals(UnlockState.Decrypted(LOGIN_PATH, credentials("newpassword", "notes")), vm.state.value.unlockState)
+            assertEquals("newpassword", vm.decrypted.source.text.secret)
+            assertEquals("notes", vm.decrypted.source.text.notes)
+            assertEquals(LOGIN_PATH, vm.decrypted.path)
+            assertEquals(false, vm.decrypted.secretRevealed)
+            assertEquals(null, vm.decrypted.copied)
+            assertEquals(emptySet<Int>(), vm.decrypted.revealedFields)
             assertEquals(GitStatus.Tracked(lastCommit), vm.state.value.gitStatus)
         }
 
@@ -478,7 +468,8 @@ class EntryDetailViewModelTest {
             runCurrent()
 
             assertEquals("otpauth://invalid\nnew notes", store.read(LOGIN_PATH))
-            assertEquals(credentials("", "new notes"), vm.decrypted.credentials.copy(otp = null))
+            assertEquals("", vm.decrypted.source.text.secret)
+            assertEquals("new notes", vm.decrypted.source.text.notes)
             assertEquals(EntryDetailMode.ViewEntry, vm.state.value.mode)
         }
 
@@ -568,7 +559,7 @@ class EntryDetailViewModelTest {
     @Test
     fun `configuration recreation preserves details and original deadline`() =
         detailTest {
-            unlockAnswer = { fakeDecrypted() }
+            unlockAnswer = { fake }
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
             runCurrent()
@@ -581,7 +572,7 @@ class EntryDetailViewModelTest {
             viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertEquals(
-                UnlockState.Decrypted(entryWithNoFile.path, fakeCredentials, secretRevealed = true),
+                UnlockState.Decrypted(fake, secretRevealed = true),
                 viewModel.state.value.unlockState,
             )
             advanceTimeBy(10_000)
@@ -595,7 +586,7 @@ class EntryDetailViewModelTest {
         detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
-            unlockAnswer = { fakeDecrypted() }
+            unlockAnswer = { fake }
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
             runCurrent()
@@ -610,14 +601,14 @@ class EntryDetailViewModelTest {
 
             viewModel.authenticate(unlocker)
             runCurrent()
-            assertEquals(UnlockState.Decrypted(entryWithNoFile.path, fakeCredentials), viewModel.state.value.unlockState)
+            assertEquals(UnlockState.Decrypted(fake), viewModel.state.value.unlockState)
             assertEquals(2, unlockCalls)
         }
 
     @Test
     fun `navigation disposal still locks immediately without automatic reauthentication`() =
         detailTest {
-            unlockAnswer = { fakeDecrypted() }
+            unlockAnswer = { fake }
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
             runCurrent()
@@ -635,7 +626,7 @@ class EntryDetailViewModelTest {
         detailTest {
             unlockAnswer = {
                 delay(1_000)
-                fakeDecrypted()
+                fake
             }
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
@@ -644,7 +635,7 @@ class EntryDetailViewModelTest {
             viewModel.onScreenEntered(unlocker)
             advanceTimeBy(1_000)
             runCurrent()
-            assertEquals(UnlockState.Decrypted(entryWithNoFile.path, fakeCredentials), viewModel.state.value.unlockState)
+            assertEquals(UnlockState.Decrypted(fake), viewModel.state.value.unlockState)
             assertEquals(1, unlockCalls)
         }
 

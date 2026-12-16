@@ -5,7 +5,6 @@ import android.content.Intent
 import android.service.autofill.Dataset
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
-import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,7 +15,6 @@ import com.zangetsu101.pass.decryption.Decryption
 import com.zangetsu101.pass.decryption.DecryptionError
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.passstore.PassEntry
-import com.zangetsu101.pass.passstore.parseCardNotes
 import com.zangetsu101.pass.session.SessionStartScreen
 import com.zangetsu101.pass.session.SessionStartViewModel
 import com.zangetsu101.pass.ui.theme.PassTheme
@@ -51,8 +49,8 @@ abstract class AutofillBaseActivity : FragmentActivity() {
     ) {
         lifecycleScope.launch {
             try {
-                val creds = decryption.decrypt(entry, this@AutofillBaseActivity)
-                if (creds.secret.isEmpty()) {
+                val decrypted = decryption.decrypt(entry, this@AutofillBaseActivity)
+                if (decrypted.text.secret.isEmpty()) {
                     cancelAndFinish()
                     return@launch
                 }
@@ -69,7 +67,7 @@ abstract class AutofillBaseActivity : FragmentActivity() {
                     Dataset
                         .Builder()
                         .apply {
-                            loginFill(creds, usernameId, passwordId).forEach { (id, value) -> setValue(id, value, presentation) }
+                            loginFill(decrypted, usernameId, passwordId).forEach { (id, value) -> setValue(id, value, presentation) }
                         }.build()
 
                 if (!entry.isCard) recordFill(entry)
@@ -95,22 +93,11 @@ abstract class AutofillBaseActivity : FragmentActivity() {
     ) {
         lifecycleScope.launch {
             try {
-                val creds = decryption.decrypt(entry, this@AutofillBaseActivity)
-                if (creds.secret.isEmpty()) {
+                val decrypted = decryption.decrypt(entry, this@AutofillBaseActivity)
+                if (decrypted.text.secret.isEmpty()) {
                     cancelAndFinish()
                     return@launch
                 }
-
-                val cardNumber = String(creds.secret)
-                val notes = parseCardNotes(creds.notes)
-                val cvv = notes["cvv"]
-                val expiryRaw = notes["expiry"]
-                val expiry = expiryRaw?.let(::parseCardExpiry)
-                val expiryMonth = expiry?.month
-                val expiryYear = expiry?.yearText(fields.expiryYearDigits)
-                // Without a known field length, keep the date as the user wrote it.
-                val expiryDate = fields.expiryDateDigits?.let { expiry?.dateText(it) } ?: expiryRaw
-                val cardholder = notes["cardholder"]
 
                 val label = "${entry.username}${entry.domain?.let { " ($it)" } ?: ""}"
                 val presentation =
@@ -123,12 +110,7 @@ abstract class AutofillBaseActivity : FragmentActivity() {
                     Dataset
                         .Builder()
                         .apply {
-                            fields.numberId?.let { setValue(it, AutofillValue.forText(cardNumber), presentation) }
-                            fields.cvvId?.let { cvv?.let { v -> setValue(it, AutofillValue.forText(v), presentation) } }
-                            fields.expiryMonthId?.let { expiryMonth?.let { v -> setValue(it, AutofillValue.forText(v), presentation) } }
-                            fields.expiryYearId?.let { expiryYear?.let { v -> setValue(it, AutofillValue.forText(v), presentation) } }
-                            fields.expiryDateId?.let { expiryDate?.let { v -> setValue(it, AutofillValue.forText(v), presentation) } }
-                            fields.cardholderId?.let { cardholder?.let { v -> setValue(it, AutofillValue.forText(v), presentation) } }
+                            cardFill(decrypted.text.card, fields).forEach { (id, value) -> setValue(id, value, presentation) }
                         }.build()
 
                 recordFill(entry)

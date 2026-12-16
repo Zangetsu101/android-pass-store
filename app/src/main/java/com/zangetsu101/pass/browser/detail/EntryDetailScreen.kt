@@ -70,11 +70,9 @@ import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
 import com.zangetsu101.pass.browser.platform.OnResumedChanged
 import com.zangetsu101.pass.browser.unlock.Copied
 import com.zangetsu101.pass.browser.unlock.UnlockState
-import com.zangetsu101.pass.decryption.NoteField
 import com.zangetsu101.pass.otp.Otp
+import com.zangetsu101.pass.passstore.NoteField
 import com.zangetsu101.pass.passstore.PassEntry
-import com.zangetsu101.pass.passstore.groupCardNumber
-import com.zangetsu101.pass.passstore.isCardDigits
 import com.zangetsu101.pass.passstore.type
 import com.zangetsu101.pass.ui.components.PassPrimaryButton
 import com.zangetsu101.pass.ui.components.PassScaffold
@@ -325,11 +323,11 @@ internal fun DecryptedContent(
     actions: DecryptedActions,
     otpContent: @Composable (Otp) -> Unit,
 ) {
-    if (unlock.credentials.secret.isNotEmpty()) {
-        val secret = String(unlock.credentials.secret)
+    val entryText = unlock.source.text
+    if (entryText.secret.isNotEmpty()) {
         SecretCard(
             label = entry.type.secretLabel,
-            text = if (entry.isCard && isCardDigits(secret)) groupCardNumber(secret) else secret,
+            text = if (entry.isCard) entryText.card.grouped ?: entryText.card.number else entryText.login.password,
             unlock = unlock,
             onCopy = actions.onCopySecret,
             onToggleReveal = actions.onToggleReveal,
@@ -341,19 +339,14 @@ internal fun DecryptedContent(
         )
         Spacer(Modifier.height(20.dp))
     }
-    unlock.credentials.otp?.let { otp ->
+    entryText.otp?.let { otp ->
         otpContent(otp)
         Spacer(Modifier.height(20.dp))
     }
-    val notes = unlock.notes
-    val otherLines =
-        notes.lines
-            .dropWhile { it.isBlank() }
-            .dropLastWhile { it.isBlank() }
-            .joinToString("\n")
-    if (notes.fields.isNotEmpty()) {
+    val otherLines = entryText.lines.dropWhile { it.isBlank() }.joinToString("\n")
+    if (entryText.fields.isNotEmpty()) {
         FieldsCard(
-            fields = notes.fields,
+            fields = entryText.fields,
             revealed = unlock.revealedFields,
             copied = (unlock.copied as? Copied.Field)?.index,
             onToggleReveal = actions.onToggleFieldReveal,
@@ -361,7 +354,7 @@ internal fun DecryptedContent(
         )
         if (otherLines.isNotEmpty()) Spacer(Modifier.height(20.dp))
     }
-    if (otherLines.isNotEmpty() || notes.fields.isEmpty()) NotesCard(notes = otherLines)
+    if (otherLines.isNotEmpty() || entryText.fields.isEmpty()) NotesCard(notes = otherLines)
 }
 
 /** The Note Fields, each with a copy button. A secret value stays blurred until the user taps it. */
