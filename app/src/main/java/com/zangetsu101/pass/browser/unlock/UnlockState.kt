@@ -3,7 +3,6 @@ package com.zangetsu101.pass.browser.unlock
 
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.otp.Otp
-import com.zangetsu101.pass.passstore.CardDetails
 import com.zangetsu101.pass.passstore.NoteField
 
 internal sealed interface UnlockState {
@@ -23,8 +22,7 @@ internal sealed interface UnlockState {
         val otp: Otp? get() = source.text.otp
         val fields: List<NoteField> get() = source.text.fields
 
-        /** The value that a copy of line 1 gives: [CardDetails.number] for a Card Entry, or the password. */
-        val secret: String get() = if (source.entry.isCard) source.text.card.number else source.text.login.password
+        val secret: String get() = source.secret
 
         fun toggleSecret() = copy(secretRevealed = !secretRevealed)
 

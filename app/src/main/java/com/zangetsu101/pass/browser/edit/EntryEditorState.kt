@@ -47,8 +47,7 @@ internal data class EntryEditorState(
                 is SecretDraft.Password -> EntryType.Login
                 is SecretDraft.CardNumber -> EntryType.Card
             }
-    private val originalSecret get() = if (type == EntryType.Card) source.text.card.number else source.text.login.password
-    val secretChanged: Boolean get() = secret != originalSecret
+    val secretChanged: Boolean get() = secret != source.secret
     val notesChanged: Boolean get() = notes != source.text.notes
 
     val plan: SavePlan
@@ -87,7 +86,7 @@ internal data class EntryEditorState(
     fun updateNotes(notes: String) = copy(notes = notes, error = null)
 
     fun validationError(): String? =
-        if (plan.secret.isEmpty() && originalSecret.isNotEmpty()) "${type.secretLabel} cannot be empty" else null
+        if (plan.secret.isEmpty() && source.secret.isNotEmpty()) "${type.secretLabel} cannot be empty" else null
 
     private fun updatePasswordDraft(update: (PasswordDraft) -> PasswordDraft): EntryEditorState {
         val password = secretDraft as? SecretDraft.Password ?: return this
@@ -98,14 +97,13 @@ internal data class EntryEditorState(
 
     companion object {
         fun from(source: DecryptedEntry): EntryEditorState {
-            val text = source.text
             val secret =
-                if (source.entry.type == EntryType.Card) {
-                    SecretDraft.CardNumber(text.card.number)
+                if (source.entry.isCard) {
+                    SecretDraft.CardNumber(source.secret)
                 } else {
-                    SecretDraft.Password(PasswordDraft(text.login.password))
+                    SecretDraft.Password(PasswordDraft(source.secret))
                 }
-            return EntryEditorState(source.entry.path.removeSuffix(".gpg"), source, secret, text.notes)
+            return EntryEditorState(source.entry.path.removeSuffix(".gpg"), source, secret, source.text.notes)
         }
     }
 }

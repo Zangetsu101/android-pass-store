@@ -47,11 +47,8 @@ class EntryWriter
         ): FileCommitInfo =
             scope
                 .async {
-                    val entry = source.entry
-                    val text = source.text
-                    val plaintext = if (entry.isCard) text.card.edit(secret, notes) else text.login.edit(secret, notes)
-                    val message = editCommitMessage(entry.path.removeSuffix(".gpg"), passwordSource)
-                    commitEdit(source, message, plaintext, "entry changed on disk · reopen it to edit")
+                    val message = editCommitMessage(source.entry.path.removeSuffix(".gpg"), passwordSource)
+                    commitEdit(source, message, source.edit(secret, notes), "entry changed on disk · reopen it to edit")
                 }.await()
 
         internal suspend fun checkInsertPath(path: EntryPath): InsertPathCheck =
