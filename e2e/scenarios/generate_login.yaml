@@ -30,6 +30,7 @@ appId: com.zangetsu101.pass
     checked: true
     containsDescendants:
       - text: "32"
+- assertVisible: "25\\*"
 - assertNotVisible:
     checked: true
     containsDescendants:
@@ -59,6 +60,10 @@ appId: com.zangetsu101.pass
     checked: true
     containsDescendants:
       - text: "all"
+- assertNotVisible:
+    checked: true
+    containsDescendants:
+      - text: "-_\\."
 - assertVisible: "32 · A–z 0–9 !@#"
 - tapOn: "save entry"
 - extendedWaitUntil:

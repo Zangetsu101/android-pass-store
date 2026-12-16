@@ -114,8 +114,8 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `otp` | OTP card for the four OTP entries: code, copy, caption, no password card, errors |
 | `edit_login` | Edit a decrypted login, verify the saved value, and capture synced, rejected push, and sync recovery states |
 | `new_login` | Add a login in a new folder and verify that Home selects it |
-| `generate_login` | Open the form with a generated password, choose length 32, save, and verify that Home selects the entry |
-| `note_fields` | Add `username:` and `pin:` lines with the chips, then open the entry, check its `details` rows and the blurred `pin`, and copy the username |
+| `generate_login` | Open the form with a generated password, choose length 32, check the state of the chips, save, and verify that Home selects the entry |
+| `note_fields` | Add `username:` and `pin:` lines with the chips, check the state of the copy after saving toggle, then open the entry, check its `details` rows and the blurred `pin`, and copy the username |
 | `new_card` | Add a card outside `cards/`, fix the path with `add cards/`, add `cvv:` and `expiry:` lines, then open the entry and check the card view |
 | `delete_entry` | Cancel a delete, then confirm it. Check that Home removes the entry and shows the rejected push. |
 | `add_otp` | Open an `hotp` link and check its error. Open a second link that matches `alex.dev`, rotate the device, and check that the form keeps that link. Add its otp after the passphrase and a decrypt. Then save a third link as a new OTP-only Entry. Replace the OTP Line of `alex.dev` through the confirmation dialog, after one cancel. Check entry detail after each save |

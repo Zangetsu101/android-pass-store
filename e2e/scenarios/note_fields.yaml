@@ -23,7 +23,7 @@ appId: com.zangetsu101.pass
 - takeScreenshot: "28-notes-chips"
 # A copy shows the system clipboard overlay at the bottom of the screen.
 # The overlay can cover the new entry on Home and catch the tap on it.
-# Copy after saving starts on, and the save command shows -c while it is on.
+# The save command shows -c while copy after saving is on.
 # The checked state is on the toggle node that holds the "copy after saving" label.
 # A checked: false selector also matches the ancestors of the toggle, so the off check uses assertNotVisible.
 - assertVisible:
