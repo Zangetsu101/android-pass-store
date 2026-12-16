@@ -24,6 +24,12 @@ import org.eclipse.jgit.api.errors.ConcurrentRefUpdateException
 import org.eclipse.jgit.events.RefsChangedListener
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.RepositoryState
+import org.eclipse.jgit.storage.file.FileRepositoryBuilder
+import org.eclipse.jgit.transport.AdvertiseRefsHook
+import org.eclipse.jgit.transport.Daemon
+import org.eclipse.jgit.transport.ReceivePack
+import org.eclipse.jgit.transport.ServiceMayNotContinueException
+import org.eclipse.jgit.transport.UploadPack
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -359,6 +365,31 @@ class GitSyncImplTest {
         }
 
     @Test
+    fun `a push that the remote does not permit reports a rejected push and keeps the edit as an unpushed commit`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            val remoteHead = head(remote.directory)
+            clock.nowMs = SYNC_TIME.toEpochMilli()
+
+            val failure = withReadOnlyPushUrl { runCatching { gitSync.push() }.exceptionOrNull() }
+
+            assertEquals(PUSH_REJECTED, failure)
+            assertEquals(PUSH_REJECTED, gitSync.syncState.value.error)
+            assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+            assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
+            assertEquals(remoteHead, head(remote.directory))
+        }
+
+    @Test
+    fun `a push that the remote refuses without write access reports a rejected push`() =
+        runTest { assertPushRejected(refusal = "You need write access") }
+
+    @Test
+    fun `a push to a remote that is read only reports a rejected push`() =
+        runTest { assertPushRejected(refusal = "this repository is read only") }
+
+    @Test
     fun `a push to a remote that refuses the connection reports an unreachable remote`() =
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
@@ -553,6 +584,23 @@ class GitSyncImplTest {
             assertEquals(SyncError.RemoteUnreachable(), failure)
             assertEquals(SyncError.RemoteUnreachable(), gitSync.syncState.value.error)
             assertEquals(localHead, head(repoDir))
+        }
+
+    @Test
+    fun `sync reports a rejected push when the remote does not permit the push`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            val remoteHead = head(remote.directory)
+            clock.nowMs = SYNC_TIME.toEpochMilli()
+
+            val failure = withReadOnlyPushUrl { runCatching { gitSync.sync() }.exceptionOrNull() }
+
+            assertEquals(PUSH_REJECTED, failure)
+            assertEquals(PUSH_REJECTED, gitSync.syncState.value.error)
+            assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+            assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
+            assertEquals(remoteHead, head(remote.directory))
         }
 
     @Test
@@ -815,6 +863,57 @@ class GitSyncImplTest {
 
     private fun assertRefLockFailure(failure: Throwable?) {
         assertEquals(ConcurrentRefUpdateException::class, failure?.let { it::class })
+    }
+
+    private suspend fun assertPushRejected(refusal: String) {
+        gitSync.clone(remote.uri, repoDir.toPath())
+        edit("local edit")
+        val remoteHead = head(remote.directory)
+
+        val failure = withReadOnlyPushUrl(refusal) { runCatching { gitSync.push() }.exceptionOrNull() }
+
+        assertEquals(PUSH_REJECTED, failure)
+        assertEquals(PUSH_REJECTED, gitSync.syncState.value.error)
+        assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+        assertEquals(remoteHead, head(remote.directory))
+    }
+
+    /**
+     * Sets the push url to a git daemon that serves a fetch and refuses each push.
+     *
+     * With no [refusal], the daemon refuses receive-pack. JGit then reports "push not permitted", the
+     * same error as for a push with a read-only deploy key on GitHub. With a [refusal], the daemon
+     * starts receive-pack and stops it with that message.
+     */
+    private inline fun <T> withReadOnlyPushUrl(
+        refusal: String? = null,
+        block: () -> T,
+    ): T {
+        val served = FileRepositoryBuilder().setGitDir(remote.directory).build()
+        val daemon =
+            Daemon(InetSocketAddress("127.0.0.1", 0)).apply {
+                setRepositoryResolver { _, _ -> served.apply { incrementOpen() } }
+                if (refusal != null) {
+                    getService("git-receive-pack").isEnabled = true
+                    setReceivePackFactory { _, db -> ReceivePack(db).apply { advertiseRefsHook = RefusingHook(refusal) } }
+                }
+                start()
+            }
+        try {
+            setPushUrl("git://127.0.0.1:${daemon.address.port}/store.git")
+            return block()
+        } finally {
+            daemon.stopAndWait()
+            served.close()
+        }
+    }
+
+    private class RefusingHook(
+        private val refusal: String,
+    ) : AdvertiseRefsHook {
+        override fun advertiseRefs(uploadPack: UploadPack) = Unit
+
+        override fun advertiseRefs(receivePack: ReceivePack): Unit = throw ServiceMayNotContinueException(refusal)
     }
 
     private fun setPushUrl(url: String) =
