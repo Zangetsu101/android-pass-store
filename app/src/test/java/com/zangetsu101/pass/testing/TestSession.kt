@@ -35,12 +35,16 @@ internal class TestSession(
     val alarm = FakeSessionAlarm()
     val clock = scope.virtualClock()
 
+    /** The wall-clock time of the last boot. The default is long before [START], so every session is from this boot. */
+    var bootTime = 0L
+
     fun startManager() =
         SessionManager(
             keyStore = keyStore,
             biometricPrompter = ApprovingBiometricPrompter,
             sessionTimer = timer,
             sessionAlarm = alarm,
+            bootTime = { bootTime },
             appPreferences = preferences,
             clock = clock,
             scope = scope.foregroundScope(),
@@ -123,8 +127,13 @@ internal class FakeSessionTimer : SessionTimer {
     var running = false
         private set
 
+    /** A stop just after a start crashes the real foreground service. */
+    var starts = 0
+        private set
+
     override fun start() {
         running = true
+        starts++
     }
 
     override fun stop() {

@@ -90,7 +90,39 @@ class SessionManagerTest {
 
         assertEquals(TIMED_OUT, manager.sessionState.value)
         assertFalse(session.keyStore.exists())
+        assertEquals(0, session.timer.starts)
+        assertNull(session.alarm.scheduledAt)
     }
+
+    @ParameterizedTest
+    @CsvSource("5", "0")
+    fun `a session from an earlier boot ends when the manager starts and never starts the timer`(minutes: Int) =
+        sessionTest { session ->
+            session.preferences.setSessionTimeout(minutes)
+            session.leaveSession(ago = 1 * MINUTE)
+            session.bootTime = session.clock.millis() - 1 * MINUTE + 1
+
+            val manager = session.startManager()
+            runCurrent()
+
+            assertEquals(INACTIVE_MANUAL, manager.sessionState.value)
+            assertFalse(session.keyStore.exists())
+            assertEquals(0, session.timer.starts)
+            assertNull(session.alarm.scheduledAt)
+        }
+
+    @Test
+    fun `a session from this boot stays active when the manager starts`() =
+        sessionTest { session ->
+            session.leaveSession(ago = 1 * MINUTE)
+            session.bootTime = session.clock.millis() - 1 * MINUTE
+
+            val manager = session.startManager()
+            runCurrent()
+
+            assertEquals(ACTIVE, manager.sessionState.value)
+            assertEquals(1, session.timer.starts)
+        }
 
     @Test
     fun `a session that an earlier process left keeps the deadline of its last touch`() =
