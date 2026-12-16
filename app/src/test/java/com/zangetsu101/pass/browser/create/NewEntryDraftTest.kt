@@ -142,7 +142,16 @@ class NewEntryDraftTest {
                 .updateCardNumber("4111111111111111")
         assertFalse(card.canSave(cardPath))
         assertTrue(card.updateNotes("CVV: 123").canSave(cardPath))
-        assertFalse(card.updateNotes("CVV: 123\ncvv: ").canSave(cardPath))
+        assertTrue(card.updateNotes("CVV: 123\ncvv: ").canSave(cardPath))
+        assertFalse(card.updateNotes("cvv: \nnote").canSave(cardPath))
+    }
+
+    @Test
+    fun `a cvv line without a space after the colon is not a security code`() {
+        val card =
+            NewEntryDraft("cards/", draft.passwordDraft, policy = CreateEntryPolicy.autofillCard(requiresSecurityCode = true))
+                .updateCardNumber("4111111111111111")
+        assertFalse(card.updateNotes("cvv:123").canSave(EntryPath("cards/visa")))
     }
 
     @Test

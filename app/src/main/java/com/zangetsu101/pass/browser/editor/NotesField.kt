@@ -39,9 +39,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import com.zangetsu101.pass.decryption.noteKey
 import com.zangetsu101.pass.passstore.EntryPath
 import com.zangetsu101.pass.passstore.EntryType
+import com.zangetsu101.pass.passstore.noteKey
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType

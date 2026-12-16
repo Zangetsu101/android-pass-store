@@ -7,6 +7,8 @@ Entries are GPG-encrypted files in the standard `pass` format:
 - Line 1: the secret (password, card number, etc.), except for OTP-only entries
 - Lines 2+: key-value pairs (`key: value`)
 
+**Entry Text**: The decrypted contents of a pass entry: line 1, the notes and any OTP Lines. The type of an entry comes from its path, so login and card entries have the same Entry Text format.
+
 **Recipient**: An identifier in the nearest `.gpg-id` for the entry. An
 identifier can be a long key ID, a fingerprint, or an email address. A
 folder inherits its parent's recipients when it has no `.gpg-id`.
@@ -19,7 +21,7 @@ the original line endings and final newline.
 
 **Generator Default**: The settings that the generator uses until the user changes them. They are the same as the defaults of `pass generate`: the length is 25, and all four sets are on (upper case, lower case, digits and symbols). The symbols are the 32 ASCII characters in `[:punct:]`.
 
-**Note Field**: A line in the notes that matches `key: value`. The key is one word with no space before the colon. Entry detail shows each Note Field as a row with a copy button.
+**Note Field**: A line in the notes that matches `key: value`. The key is one word with no space before the colon. At least one space follows the colon, and the value is not empty. So `cvv:123` and `https://x.com` are not Note Fields. Keys ignore case. When the app reads one key, such as `cvv`, the first Note Field with that key wins. Entry detail shows each Note Field as a row with a copy button, and autofill reads card fields from Note Fields.
 
 **Username Line**: The first Note Field with the key `username`, `login` or `user`, in that order of keys.
 
@@ -152,7 +154,7 @@ Relationships:
 - The internal app browser may use the active session/passphrase cache; external credential surfaces may not.
 
 **Unlocked Entry**:
-The plaintext of one entry that a screen holds in memory after a decrypt. A screen that is paused does not show it.
+The **Entry Text** of one entry that a screen holds in memory after a decrypt. A screen that is paused does not show it.
 _Avoid_: session, held entry
 
 **Auto-lock**:
@@ -192,5 +194,7 @@ cardholder: John Smith
 - `cardholder`: name as it appears on the card
 
 The app saves a new or changed card number as digits only, with no spaces. An edit that keeps the number writes it back as it was.
+
+A user can write line 1 by hand with spaces or dashes, such as `4532 0151 1283 0366`. When line 1 has only digits, spaces and dashes, autofill and copy use the digits, and entry detail shows them in groups. Any other line 1 is used as it is written.
 
 Card entries are filled as a unit — selecting one fills all card fields in the target form simultaneously.

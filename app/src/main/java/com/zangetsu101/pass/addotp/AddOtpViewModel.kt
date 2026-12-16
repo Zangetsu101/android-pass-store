@@ -13,7 +13,7 @@ import com.zangetsu101.pass.browser.platform.SecretClipboard
 import com.zangetsu101.pass.browser.unlock.EntryUnlock
 import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.browser.unlock.combineState
-import com.zangetsu101.pass.decryption.EntryEditSource
+import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.keymanagement.session.SessionOperations
 import com.zangetsu101.pass.otp.Otp
@@ -72,7 +72,8 @@ internal sealed interface AddOtpUiState {
         val decrypted get() = unlock as? UnlockState.Decrypted
 
         val replacedOtp: OtpLabel?
-            get() = decrypted?.credentials?.otp?.let { it.label ?: OtpLabel.None }
+            get() =
+                decrypted?.otp?.let { it.label ?: OtpLabel.None }
 
         val replaceToConfirm: OtpLabel?
             get() = if (confirmingReplace) replacedOtp else null
@@ -240,7 +241,7 @@ internal class AddOtpViewModel
             val form = form() ?: return
             if (!form.canSave) return
             if (form.target is OtpTarget.Existing) {
-                val source = unlock.editSource() ?: return
+                val source = unlock.decrypted()?.source ?: return
                 if (form.replacedOtp != null) {
                     setConfirmingReplace(true)
                 } else {
@@ -254,7 +255,7 @@ internal class AddOtpViewModel
         fun confirmReplace() {
             val form = form() ?: return
             if (form.replaceToConfirm == null || !form.canSave) return
-            val source = unlock.editSource() ?: return
+            val source = unlock.decrypted()?.source ?: return
             write(form, source)
         }
 
@@ -264,7 +265,7 @@ internal class AddOtpViewModel
 
         private fun write(
             form: AddOtpUiState.Form,
-            source: EntryEditSource?,
+            source: DecryptedEntry?,
         ) {
             updateForm { it.copy(confirmingReplace = false, saving = true, error = null) }
             viewModelScope.launch {
@@ -272,7 +273,7 @@ internal class AddOtpViewModel
                     localState.value =
                         when (val target = form.target) {
                             is OtpTarget.Existing -> {
-                                writer.addOtp(target.entry, checkNotNull(source), link)
+                                writer.addOtp(checkNotNull(source), link)
                                 AddOtpUiState.Saved(target.entry)
                             }
 

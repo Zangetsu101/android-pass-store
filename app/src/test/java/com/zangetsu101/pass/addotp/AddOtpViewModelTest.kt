@@ -114,7 +114,7 @@ class AddOtpViewModelTest {
     private val UnlockState.decryptedPathAndSecret get() =
         (this as? UnlockState.Decrypted)?.let {
             it.path to
-                String(it.credentials.secret)
+                it.source.text.secret
         }
 
     private val AddOtpUiState.Form.commandText get() = command.parts.joinToString(" ") { it.text }
@@ -284,7 +284,7 @@ class AddOtpViewModelTest {
         addOtpTest {
             val vm = decrypted()
             val unlock = vm.form.unlock as UnlockState.Decrypted
-            assertEquals("pw", String(unlock.credentials.secret))
+            assertEquals("pw", unlock.source.text.secret)
             assertEquals("pass otp append dev/github.com/alice", vm.form.commandText)
             assertNull(vm.form.replacedOtp)
             assertEquals("+ 1 otp line", vm.form.lineSummary)

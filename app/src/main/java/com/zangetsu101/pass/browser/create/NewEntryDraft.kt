@@ -5,10 +5,10 @@ import com.zangetsu101.pass.browser.editor.PassCommand
 import com.zangetsu101.pass.browser.editor.SavePlan
 import com.zangetsu101.pass.generator.PasswordDraft
 import com.zangetsu101.pass.passstore.EntryPath
+import com.zangetsu101.pass.passstore.EntryText
 import com.zangetsu101.pass.passstore.EntryType
 import com.zangetsu101.pass.passstore.PasswordSource
 import com.zangetsu101.pass.passstore.cardNumberDigits
-import com.zangetsu101.pass.passstore.parseCardNotes
 
 /**
  * The state of the new-entry form. It keeps the password and the card number as separate fields, so a switch of type keeps both.
@@ -43,7 +43,7 @@ internal data class NewEntryDraft(
     val notesError: String?
         get() =
             "enter a security code in the notes".takeIf {
-                policy.requiresSecurityCode && parseCardNotes(notes)["cvv"].isNullOrBlank()
+                policy.requiresSecurityCode && EntryText.read(EntryText.create(secret, notes)).card.cvv == null
             }
 
     fun selectType(value: EntryType) = if (policy.allowTypeSwitch) withType(value) else this

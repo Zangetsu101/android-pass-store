@@ -7,7 +7,12 @@ private const val MAX_DIGITS = 19
 private const val MIN_DIGITS = 13
 
 /** The card number field accepts ASCII digits only, so a pasted number with spaces or dashes keeps its digits. */
-internal fun cardNumberDigits(input: String): String = input.filter { it in '0'..'9' }.take(MAX_DIGITS)
+internal fun cardNumberDigits(input: String): String = input.filter(Char::isCardDigit).take(MAX_DIGITS)
+
+/** True when [text] is a card number that the field can hold: ASCII digits only, at most 19 of them. */
+internal fun isCardNumber(text: String) = cardNumberDigits(text) == text
+
+internal fun Char.isCardDigit() = this in '0'..'9'
 
 /** The groups of digits that the field shows: 4-6-5 for Amex (`34` and `37`), and groups of 4 for other cards. */
 internal fun groupCardNumber(digits: String): String {
@@ -34,9 +39,6 @@ internal fun cardNumberStatus(digits: String): String =
     }
 
 internal fun cardChecksumFails(digits: String) = digits.length >= MIN_DIGITS && !luhnValid(digits)
-
-/** A line that has only ASCII digits, such as a card number that the app saved. */
-internal fun isCardDigits(line: String) = line.isNotEmpty() && line.all { it in '0'..'9' }
 
 private fun luhnValid(digits: String): Boolean =
     digits

@@ -10,7 +10,7 @@ import com.zangetsu101.pass.browser.platform.SecretClipboard
 import com.zangetsu101.pass.browser.unlock.EntryUnlock
 import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.browser.unlock.combineState
-import com.zangetsu101.pass.decryption.EntryEditSource
+import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.gitsync.FileCommitInfo
 import com.zangetsu101.pass.gitsync.GitSync
@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
 /** The name in the entry detail header. After decryption, the Username Line wins over the file name. */
-internal fun UnlockState.headerName(entry: PassEntry): String = (this as? UnlockState.Decrypted)?.credentials?.username ?: entry.username
+internal fun UnlockState.headerName(entry: PassEntry): String = (this as? UnlockState.Decrypted)?.source?.username ?: entry.username
 
 internal sealed class GitStatus {
     data object Loading : GitStatus()
@@ -160,7 +160,7 @@ internal class EntryDetailViewModel
 
         fun startEditing() {
             val source = unlockedEntryForWrite() ?: return
-            localState.update { it.copy(mode = EntryDetailMode.EditEntry(EntryEditorState.from(entry, source))) }
+            localState.update { it.copy(mode = EntryDetailMode.EditEntry(EntryEditorState.from(source))) }
         }
 
         fun requestDelete() {
@@ -196,8 +196,8 @@ internal class EntryDetailViewModel
             }
         }
 
-        private fun unlockedEntryForWrite(): EntryEditSource? {
-            val source = unlock.editSource() ?: return null
+        private fun unlockedEntryForWrite(): DecryptedEntry? {
+            val source = unlock.decrypted()?.source ?: return null
             val current = localState.value
             if (current.mode != EntryDetailMode.ViewEntry) return null
             if (current.deletion == EntryDeletion.Deleting || current.deletion == EntryDeletion.Deleted) return null
@@ -249,8 +249,8 @@ internal class EntryDetailViewModel
             updateEditor { it.copy(saving = true, error = null) }
             viewModelScope.launch {
                 try {
-                    val saved = entryWriter.save(entry, editor.source, plan.secret, editor.notes, plan.passwordSource)
-                    localState.update { it.copy(mode = EntryDetailMode.ViewEntry, gitStatus = GitStatus.Tracked(saved.commit)) }
+                    val commit = entryWriter.save(editor.source, plan.secret, editor.notes, plan.passwordSource)
+                    localState.update { it.copy(mode = EntryDetailMode.ViewEntry, gitStatus = GitStatus.Tracked(commit)) }
                     unlock.lock()
                     unlock.decrypt(entry, unlocker)
                 } catch (cancelled: CancellationException) {
@@ -281,7 +281,7 @@ internal class EntryDetailViewModel
         }
 
         fun copyOtp() {
-            val otp = unlock.decrypted()?.credentials?.otp as? Otp.Totp ?: return
+            val otp = unlock.decrypted()?.otp as? Otp.Totp ?: return
             clipboard.copy("otp", otp.code(clock.epochSeconds()), clipboardTimeoutSeconds.value * 1000L)
             unlock.clearCopied()
             localState.update { it.copy(otpCopied = true) }

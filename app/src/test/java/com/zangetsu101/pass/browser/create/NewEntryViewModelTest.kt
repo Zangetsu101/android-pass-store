@@ -305,7 +305,7 @@ class NewEntryViewModelTest {
         }
 
     @Test
-    fun `the notes save on the lines below the password`() =
+    fun `the notes save on the lines below the password and the text ends with a newline`() =
         newEntryTest {
             val vm = checkedViewModel()
             vm.updatePassword("hunter2")
@@ -314,7 +314,7 @@ class NewEntryViewModelTest {
             vm.save()
             runCurrent()
 
-            assertEquals("hunter2\nusername: alice\nurl: github.com", store.read(gpgPath(PATH)))
+            assertEquals("hunter2\nusername: alice\nurl: github.com\n", store.read(gpgPath(PATH)))
         }
 
     @Test

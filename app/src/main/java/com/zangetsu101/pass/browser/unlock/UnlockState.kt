@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser.unlock
 
-import com.zangetsu101.pass.decryption.Credentials
-import com.zangetsu101.pass.decryption.EntryNotes
-import com.zangetsu101.pass.decryption.parseEntryNotes
+import com.zangetsu101.pass.decryption.DecryptedEntry
+import com.zangetsu101.pass.otp.Otp
+import com.zangetsu101.pass.passstore.CardDetails
+import com.zangetsu101.pass.passstore.NoteField
 
 internal sealed interface UnlockState {
     data object Idle : UnlockState
@@ -13,13 +14,17 @@ internal sealed interface UnlockState {
     data object NeedsSession : UnlockState
 
     data class Decrypted(
-        val path: String,
-        val credentials: Credentials,
+        val source: DecryptedEntry,
         val secretRevealed: Boolean = false,
         val copied: Copied? = null,
         val revealedFields: Set<Int> = emptySet(),
     ) : UnlockState {
-        val notes: EntryNotes by lazy { parseEntryNotes(credentials.notes) }
+        val path: String get() = source.entry.path
+        val otp: Otp? get() = source.text.otp
+        val fields: List<NoteField> get() = source.text.fields
+
+        /** The value that a copy of line 1 gives: [CardDetails.number] for a Card Entry, or the password. */
+        val secret: String get() = if (source.entry.isCard) source.text.card.number else source.text.login.password
 
         fun toggleSecret() = copy(secretRevealed = !secretRevealed)
 

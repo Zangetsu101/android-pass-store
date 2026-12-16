@@ -4,8 +4,6 @@ package com.zangetsu101.pass.browser.unlock
 import com.zangetsu101.pass.browser.platform.BrowserClock
 import com.zangetsu101.pass.browser.platform.EntryUnlocker
 import com.zangetsu101.pass.browser.platform.SecretClipboard
-import com.zangetsu101.pass.decryption.EditableEntry
-import com.zangetsu101.pass.decryption.EntryEditSource
 import com.zangetsu101.pass.keymanagement.session.BiometricAuthException
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.keymanagement.session.SessionOperations
@@ -44,7 +42,6 @@ internal class EntryUnlock(
     private var decryptJob: Job? = null
     private var decryptingPath: String? = null
     private var clipClearJob: Job? = null
-    private var source: EntryEditSource? = null
 
     init {
         scope.launch {
@@ -72,11 +69,9 @@ internal class EntryUnlock(
                 try {
                     val decrypted = unlocker.unlock(entry)
                     ensureActive()
-                    val raw = decrypted.rawEntry
-                    source = EntryEditSource(EditableEntry(raw.plaintext), raw.ciphertextDigest)
                     decryptingPath = null
                     autoLock.start()
-                    held = UnlockState.Decrypted(entry.path, decrypted.credentials)
+                    held = UnlockState.Decrypted(decrypted)
                     publish()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -116,11 +111,6 @@ internal class EntryUnlock(
         publish()
     }
 
-    fun editSource(): EntryEditSource? {
-        lockIfExpired()
-        return source
-    }
-
     fun decrypted(): UnlockState.Decrypted? {
         lockIfExpired()
         return held as? UnlockState.Decrypted
@@ -150,13 +140,13 @@ internal class EntryUnlock(
 
     fun copySecret(label: String) {
         val current = decrypted() ?: return
-        if (current.credentials.secret.isEmpty()) return
-        copy(current, label, String(current.credentials.secret), Copied.Secret)
+        if (current.secret.isEmpty()) return
+        copy(current, label, current.secret, Copied.Secret)
     }
 
     fun copyField(index: Int) {
         val current = decrypted() ?: return
-        val field = current.notes.fields.getOrNull(index) ?: return
+        val field = current.fields.getOrNull(index) ?: return
         copy(current, field.key, field.value, Copied.Field(index))
     }
 
@@ -193,7 +183,6 @@ internal class EntryUnlock(
         autoLock.stop()
         clipClearJob?.cancel()
         clipClearJob = null
-        source = null
     }
 
     private fun publish() {

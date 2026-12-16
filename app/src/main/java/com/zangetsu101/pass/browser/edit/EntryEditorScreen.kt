@@ -36,7 +36,7 @@ import com.zangetsu101.pass.browser.editor.PasswordStatus
 import com.zangetsu101.pass.browser.editor.SaveFooter
 import com.zangetsu101.pass.browser.editor.saveLineSummary
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
-import com.zangetsu101.pass.decryption.noteLineCount
+import com.zangetsu101.pass.passstore.noteLineCount
 import com.zangetsu101.pass.ui.components.PassScaffold
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
@@ -80,7 +80,7 @@ internal fun EntryEditorScreen(
             ) {
                 when (val secret = editor.secretDraft) {
                     is SecretDraft.CardNumber -> {
-                        CardNumberField(secret.digits, enabled = !editor.saving, onChange = viewModel::updateEditorCardNumber)
+                        CardNumberField(secret.number, enabled = !editor.saving, onChange = viewModel::updateEditorCardNumber)
                     }
 
                     is SecretDraft.Password -> {

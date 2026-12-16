@@ -29,18 +29,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.zangetsu101.pass.passstore.cardChecksumFails
+import com.zangetsu101.pass.passstore.cardNumberDigits
 import com.zangetsu101.pass.passstore.cardNumberStatus
 import com.zangetsu101.pass.passstore.groupCardNumber
+import com.zangetsu101.pass.passstore.isCardNumber
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
 
 private val numberStyle = PassType.Body.copy(fontSize = 15.sp, letterSpacing = 0.06.em)
 
-/** Line 1 of a Card Entry. The field holds digits only and shows them in groups. */
+/** Line 1 of a Card Entry. The field shows a [number] in groups, and other text on line 1 as it is written. */
 @Composable
 internal fun CardNumberField(
-    digits: String,
+    number: String,
     enabled: Boolean,
     onChange: (String) -> Unit,
 ) {
@@ -50,7 +52,7 @@ internal fun CardNumberField(
     }
     Spacer(Modifier.height(6.dp))
     BasicTextField(
-        value = digits,
+        value = number,
         onValueChange = onChange,
         enabled = enabled,
         singleLine = true,
@@ -68,7 +70,7 @@ internal fun CardNumberField(
                 .semantics { contentDescription = "edit card number" },
         decorationBox = { field ->
             Box {
-                if (digits.isEmpty()) {
+                if (number.isEmpty()) {
                     Text(
                         "0000 0000 0000 0000",
                         style = numberStyle.copy(color = PassColorsDark.TextFaint),
@@ -79,6 +81,7 @@ internal fun CardNumberField(
         },
     )
     Spacer(Modifier.height(6.dp))
+    val digits = cardNumberDigits(number)
     Text(
         cardNumberStatus(digits),
         style = captionSmall.copy(color = if (cardChecksumFails(digits)) PassColorsDark.Warning else PassColorsDark.TextDim),
@@ -87,6 +90,7 @@ internal fun CardNumberField(
 
 private object CardNumberGroups : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
+        if (!isCardNumber(text.text)) return TransformedText(text, OffsetMapping.Identity)
         val grouped = groupCardNumber(text.text)
         val mapping =
             object : OffsetMapping {

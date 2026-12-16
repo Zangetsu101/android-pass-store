@@ -2,13 +2,18 @@
 package com.zangetsu101.pass.browser.edit
 
 import com.zangetsu101.pass.browser.editor.assertPlan
-import com.zangetsu101.pass.decryption.EditableEntry
-import com.zangetsu101.pass.decryption.EntryEditSource
+import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.generator.CharacterSet
 import com.zangetsu101.pass.generator.GeneratorSettings
 import com.zangetsu101.pass.generator.PasswordDraft
+import com.zangetsu101.pass.passstore.EntryText
+import com.zangetsu101.pass.passstore.PassEntry
 import com.zangetsu101.pass.passstore.PasswordSource
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class EntryEditorStateTest {
     @Test
@@ -37,16 +42,10 @@ class EntryEditorStateTest {
     }
 
     @Test
-    fun `a card number keeps its spaces when only the notes change`() {
-        val editor = editor("4111 1111 1111 1111", SecretDraft.CardNumber("4111111111111111"), "cards/visa")
-        assertPlan(editor.copy(notes = "cvv: 123").plan, "pass insert -m -f cards/visa", PasswordSource.Given, "4111 1111 1111 1111")
-    }
-
-    @Test
-    fun `a changed card number saves as digits`() {
-        val editor = editor("4111 1111 1111 1111", SecretDraft.CardNumber("4111111111111111"), "cards/visa")
-        val changed = editor.updateCardNumber("4242 4242-4242 4242")
-        assertPlan(changed.plan, "pass insert -m -f cards/visa", PasswordSource.Given, "4242424242424242")
+    fun `the editor of a card with text on line 1 starts from that text and has no change`() {
+        val editor = EntryEditorState.from(decrypted("see the notes\n", "cards/visa", isCard = true))
+        assertEquals(SecretDraft.CardNumber("see the notes"), editor.secretDraft)
+        assertFalse(editor.changed)
     }
 
     @Test
@@ -60,7 +59,13 @@ class EntryEditorStateTest {
         secret: SecretDraft,
         path: String = "dev/github.com",
     ): EntryEditorState {
-        val entry = EditableEntry(plaintext)
-        return EntryEditorState(path, EntryEditSource(entry, byteArrayOf()), secret, entry.notes)
+        val source = decrypted(plaintext, path)
+        return EntryEditorState(path, source, secret, source.text.notes)
     }
+
+    private fun decrypted(
+        plaintext: String,
+        path: String,
+        isCard: Boolean = false,
+    ) = DecryptedEntry(PassEntry("$path.gpg", null, path, File("$path.gpg"), isCard), EntryText.read(plaintext), byteArrayOf())
 }

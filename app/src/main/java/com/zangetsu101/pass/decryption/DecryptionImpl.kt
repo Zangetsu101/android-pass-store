@@ -4,6 +4,7 @@ package com.zangetsu101.pass.decryption
 import androidx.fragment.app.FragmentActivity
 import com.zangetsu101.pass.keymanagement.GpgPrivateKey
 import com.zangetsu101.pass.keymanagement.gpg.GpgKeyProvider
+import com.zangetsu101.pass.passstore.EntryText
 import com.zangetsu101.pass.passstore.PassEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,21 +23,7 @@ class DecryptionImpl(
     override suspend fun decrypt(
         entry: PassEntry,
         activity: FragmentActivity,
-    ): Credentials = readEntry(entry, activity) { plaintext, _ -> parseCredentials(plaintext, entry.username) }
-
-    override suspend fun decryptForEntryDetail(
-        entry: PassEntry,
-        activity: FragmentActivity,
-    ): DecryptedEntry =
-        readEntry(entry, activity) { plaintext, ciphertext ->
-            DecryptedEntry(parseCredentials(plaintext, entry.username), RawEntry(plaintext, ciphertext.ciphertextDigest()))
-        }
-
-    private suspend fun <T> readEntry(
-        entry: PassEntry,
-        activity: FragmentActivity,
-        read: (plaintext: String, ciphertext: ByteArray) -> T,
-    ): T {
+    ): DecryptedEntry {
         val secretKeyRing = gpgKeyProvider.getGpgKey(activity)
         return withContext(Dispatchers.IO) {
             val ciphertext =
@@ -45,7 +32,7 @@ class DecryptionImpl(
                 } catch (error: IOException) {
                     throw DecryptionError("couldn't read this entry.", error)
                 }
-            read(decryptFile(ciphertext, secretKeyRing), ciphertext)
+            DecryptedEntry(entry, EntryText.read(decryptFile(ciphertext, secretKeyRing)), ciphertext.ciphertextDigest())
         }
     }
 

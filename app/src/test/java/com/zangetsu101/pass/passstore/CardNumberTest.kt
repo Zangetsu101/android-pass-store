@@ -36,12 +36,4 @@ class CardNumberTest {
         assertEquals("1234567890123456789", cardNumberDigits("12345678901234567890"))
         assertEquals("", cardNumberDigits("abc ٣"))
     }
-
-    @Test
-    fun `a card digits line has only ASCII digits`() {
-        assertEquals(true, isCardDigits("4111111111111111"))
-        assertEquals(false, isCardDigits(""))
-        assertEquals(false, isCardDigits("4111 1111 1111 1111"))
-        assertEquals(false, isCardDigits("٣٣٣"))
-    }
 }
