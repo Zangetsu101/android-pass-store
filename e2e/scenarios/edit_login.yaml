@@ -47,7 +47,7 @@ appId: com.zangetsu101.pass
     timeout: 30000
 - assertVisible: "error"
 - takeScreenshot: "24-push-rejected"
-- tapOn: ".*view details.*"
+- tapOn: ".*view.details.*"
 - assertVisible: "sync recovery"
 - assertVisible: "Edit password for dev/github\\.com/alex\\.dev using editor\\."
 - assertVisible: "dev/github\\.com/alex\\.dev"

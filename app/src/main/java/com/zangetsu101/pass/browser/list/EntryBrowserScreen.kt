@@ -232,7 +232,8 @@ internal fun EntryBrowserScreen(
                 val error = sync.error?.message
                 if (error != null) {
                     Text(
-                        "$error · view details ›",
+                        // No-break spaces keep the link on one line.
+                        "$error view\u00A0details\u00A0›",
                         style = PassType.Body,
                         color = PassColorsDark.Danger,
                         modifier =
