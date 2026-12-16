@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,13 +96,18 @@ internal fun EntryDetailScreen(
     sessionActive: Boolean,
     onSessionRequired: () -> Unit,
 ) {
-    val state = viewModel.state.collectAsState().value
+    val liveState = viewModel.state.collectAsState().value
+    // The screen keeps its last state while it animates out. Without this, lock() and the pause of the
+    // leaving entry show the locked state during the exit transition.
+    var stateOnLeave by remember { mutableStateOf<EntryDetailUiState?>(null) }
+    val state = stateOnLeave ?: liveState
     val activity = LocalActivity.current as FragmentActivity
     val unlocker = LocalEntryUnlocker.current
 
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
         if (!deleting) {
+            stateOnLeave = liveState
             viewModel.lock()
             onBack()
         }
