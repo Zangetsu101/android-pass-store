@@ -3,6 +3,7 @@ package com.zangetsu101.pass.passstore
 
 import com.zangetsu101.pass.otp.Otp
 import com.zangetsu101.pass.otp.parseOtp
+import org.eclipse.jgit.diff.Edit
 import org.eclipse.jgit.diff.HistogramDiff
 import org.eclipse.jgit.diff.RawText
 import org.eclipse.jgit.diff.RawTextComparator
@@ -115,21 +116,30 @@ class EntryText private constructor(
                 asRawText(updated),
             )
 
-        // Assign replacements to their original note slots. Insertions next to surviving
-        // notes follow those anchors, so an OTP Line keeps its position between them.
-        val replacements = List(noteLines.size + 1) { mutableListOf<TextLine>() }
+        return assignToNoteSlots(edits, updated)
+    }
+
+    /**
+     * Puts each line of [updated] in the slot of an original note line. Insertions next to
+     * surviving notes follow those anchors, so an OTP Line keeps its position between them.
+     */
+    private fun assignToNoteSlots(
+        edits: List<Edit>,
+        updated: List<String>,
+    ): List<List<TextLine>> {
+        val slots = List(noteLines.size + 1) { mutableListOf<TextLine>() }
         var unchangedFrom = 0
         for (edit in edits) {
-            for (index in unchangedFrom until edit.beginA) replacements[index].add(noteLines[index])
+            for (index in unchangedFrom until edit.beginA) slots[index].add(noteLines[index])
             for (index in edit.beginB until edit.endB) {
                 val slot = if (edit.lengthA == 0) edit.beginA else minOf(edit.beginA + index - edit.beginB, edit.endA - 1)
                 val ending = if (edit.lengthA > index - edit.beginB) noteLines[slot].ending else defaultEnding
-                replacements[slot].add(TextLine(updated[index], ending))
+                slots[slot].add(TextLine(updated[index], ending))
             }
             unchangedFrom = edit.endA
         }
-        for (index in unchangedFrom until noteLines.size) replacements[index].add(noteLines[index])
-        return replacements
+        for (index in unchangedFrom until noteLines.size) slots[index].add(noteLines[index])
+        return slots
     }
 
     override fun toString() = "EntryText"
