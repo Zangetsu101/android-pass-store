@@ -33,9 +33,23 @@ else
   echo "Enroll a fingerprint manually, or use a test emulator with PIN 1234. Existing credentials were preserved." >&2
   exit 1
 fi
-adb shell am start -a android.settings.FINGERPRINT_ENROLL
-"$MAESTRO_BIN" test --device "$ANDROID_SERIAL" --test-output-dir build/e2e/find-sensor \
-  --debug-output build/e2e/find-sensor-debug e2e/shared/find_fingerprint_sensor.yaml
+# On CI, Settings sometimes stays blank after the PIN and never shows the
+# enrollment intro. Restart Settings and try again when that happens.
+driver_args=()
+for attempt in 1 2 3; do
+  adb shell am force-stop com.android.settings
+  adb shell am start -a android.settings.FINGERPRINT_ENROLL
+  if "$MAESTRO_BIN" test --device "$ANDROID_SERIAL" "${driver_args[@]}" \
+    --test-output-dir "build/e2e/find-sensor/attempt-$attempt" \
+    --debug-output "build/e2e/find-sensor-debug/attempt-$attempt" e2e/shared/find_fingerprint_sensor.yaml; then
+    break
+  fi
+  driver_args=(--no-reinstall-driver)
+  if (( attempt == 3 )); then
+    echo "Settings did not show the fingerprint sensor screen after $attempt attempts." >&2
+    exit 1
+  fi
+done
 touch build/e2e/.driver-installed
 # Settings uses a separate enrollment session for sensor discovery. Send exactly
 # one touch there, then wait for the actual enrollment screen before repeating.

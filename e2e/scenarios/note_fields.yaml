@@ -21,6 +21,12 @@ appId: com.zangetsu101.pass
 - assertVisible: "✓ username:"
 - assertVisible: "\\+ email:"
 - takeScreenshot: "28-notes-chips"
+# A copy shows the system clipboard overlay at the bottom of the screen.
+# The overlay can cover the new entry on Home and catch the tap on it.
+# The save command shows -c while copy after saving is on.
+- assertVisible: "> pass generate -c .*"
+- tapOn: "copy after saving"
+- assertNotVisible: "> pass generate -c .*"
 - tapOn: "save entry"
 - extendedWaitUntil:
     visible:

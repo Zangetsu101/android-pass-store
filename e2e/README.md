@@ -89,7 +89,8 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 - `scripts/prepare-device.sh` checks enrollment for the current Android user. If a
   fingerprint exists, it preserves the device credentials and skips enrollment.
   Otherwise it enrolls a fingerprint on an emulator using test PIN `1234` and
-  `shared/` Settings flows. Sensor discovery receives one touch; further input waits
+  `shared/` Settings flows. When Settings stays blank before sensor discovery, the script
+  restarts Settings and tries again, up to three times. Sensor discovery receives one touch; further input waits
   until the enrollment screen is ready. An existing different credential is preserved:
   enroll manually or use a fresh test emulator. Unrecognized fingerprint diagnostics
   fail explicitly rather than being treated as an empty enrollment.
@@ -111,12 +112,12 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `onboarding_gpg_auth` | GPG import with auth subkey, extraction with passphrase, clone |
 | `entry_tap` | Fresh GPG-auth onboarding, entry tap, session passphrase, biometric prompt |
 | `otp` | OTP card for the four OTP entries: code, copy, caption, no password card, errors |
-| `edit_login` | Edit a decrypted login, verify the saved value, and capture synced, unpushed, and sync recovery states |
+| `edit_login` | Edit a decrypted login, verify the saved value, and capture synced, rejected push, and sync recovery states |
 | `new_login` | Add a login in a new folder and verify that Home selects it |
 | `generate_login` | Open the form with a generated password, choose length 32, save, and verify that Home selects the entry |
 | `note_fields` | Add `username:` and `pin:` lines with the chips, then open the entry, check its `details` rows and the blurred `pin`, and copy the username |
 | `new_card` | Add a card outside `cards/`, fix the path with `add cards/`, add `cvv:` and `expiry:` lines, then open the entry and check the card view |
-| `delete_entry` | Cancel a delete, then confirm it. Check that Home removes the entry and shows the unpushed commit. |
+| `delete_entry` | Cancel a delete, then confirm it. Check that Home removes the entry and shows the rejected push. |
 | `add_otp` | Open an `hotp` link and check its error. Open a second link that matches `alex.dev`, rotate the device, and check that the form keeps that link. Add its otp after the passphrase and a decrypt. Then save a third link as a new OTP-only Entry. Replace the OTP Line of `alex.dev` through the confirmation dialog, after one cancel. Check entry detail after each save |
 
 Every scenario starts with fresh onboarding; suite order does not matter. Add future
@@ -135,7 +136,7 @@ These are public test keys: never grant them access to private stores.
 
 ## GitHub Actions
 
-`.github/workflows/e2e.yml` runs on pushes to `main` (including merges) and manual dispatch.
+`.github/workflows/e2e.yml` runs on pull requests, on pushes to `main` (including merges), and on manual dispatch.
 A `build` job runs the script safeguard checks and builds the debug APK once, then uploads it
 to five parallel `maestro` shard jobs. Each shard boots an API 36 emulator with KVM, installs
 the APK directly via `e2e/scripts/install.sh`, and runs `e2e/scripts/run.sh --shard <n>/5`

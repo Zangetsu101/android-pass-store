@@ -5,6 +5,11 @@ appId: com.android.settings
     timeout: 10000
 - inputText: "1234"
 - pressKey: Enter
+# The emulator renders in software, so the intro screen can stay blank for some seconds.
+# The optional taps below miss when they run before the intro screen is drawn.
+- extendedWaitUntil:
+    visible: "More|I agree|Next|.*Touch.*sensor.*|.*touch.*sensor.*"
+    timeout: 30000
 - tapOn:
     text: "More"
     optional: true

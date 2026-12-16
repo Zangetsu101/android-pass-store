@@ -41,17 +41,13 @@ appId: com.zangetsu101.pass
 - tapOn: "reveal"
 - assertVisible: "edited-password-23"
 - back
+# The read-only key cannot push, so Home shows the rejected push and the commit stays local.
 - extendedWaitUntil:
-    visible: "↑1 unpushed"
-    timeout: 10000
-- takeScreenshot: "24-unpushed"
-- tapOn: "↑1 unpushed"
-- extendedWaitUntil:
-    visible: ".*view details.*"
-    timeout: 60000
+    visible: ".*the remote rejected the push.*"
+    timeout: 30000
 - assertVisible: "error"
-- takeScreenshot: "24-sync-error"
-- tapOn: ".*view details.*"
+- takeScreenshot: "24-push-rejected"
+- tapOn: ".*view.details.*"
 - assertVisible: "sync recovery"
 - assertVisible: "Edit password for dev/github\\.com/alex\\.dev using editor\\."
 - assertVisible: "dev/github\\.com/alex\\.dev"

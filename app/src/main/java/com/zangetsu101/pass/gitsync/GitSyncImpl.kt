@@ -67,6 +67,8 @@ private val GITHUB_HOST_FINGERPRINTS =
 
 private const val PUSH_REJECTED_MESSAGE = "the remote rejected the push. check that your ssh key has write access and try again."
 
+private val PUSH_REJECTED_HINTS = listOf("write access", "read only", "push not permitted")
+
 @Singleton
 class GitSyncImpl
     @Inject
@@ -275,9 +277,9 @@ class GitSyncImpl
         ): SyncError {
             if (failure is SyncError) return failure
             val message = failure.message.orEmpty()
-            if (failure is TransportException &&
-                (message.contains("write access", ignoreCase = true) || message.contains("read only", ignoreCase = true))
-            ) {
+            // JGit reports "push not permitted" when the remote allows a fetch but refuses receive-pack,
+            // for example for a read-only deploy key on GitHub.
+            if (failure is TransportException && PUSH_REJECTED_HINTS.any { message.contains(it, ignoreCase = true) }) {
                 return SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
             }
             return remoteError(failure) ?: SyncError.RecoveryFailure("$command failed. try syncing again.")
