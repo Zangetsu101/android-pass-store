@@ -404,7 +404,6 @@ private fun StepButton(
     }
 }
 
-/** How a chip reports its state to accessibility services. */
 private enum class ChipKind {
     /** One of several options that the user can turn on or off on their own, like a checkbox. */
     Toggle,
