@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,19 +96,27 @@ internal fun EntryDetailScreen(
     sessionActive: Boolean,
     onSessionRequired: () -> Unit,
 ) {
-    val state = viewModel.state.collectAsState().value
+    val liveState = viewModel.state.collectAsState().value
+    // Navigation 3 keeps the leaving entry composed and pauses it during the exit transition.
+    var frozenState by remember { mutableStateOf<EntryDetailUiState?>(null) }
+    val state = frozenState ?: liveState
     val activity = LocalActivity.current as FragmentActivity
     val unlocker = LocalEntryUnlocker.current
 
     val deleting = state.deletion == EntryDeletion.Deleting
     val leaveEntry = {
-        if (!deleting) {
+        if (!deleting && frozenState == null) {
+            frozenState = liveState
             viewModel.lock()
             onBack()
         }
     }
 
-    OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
+    OnResumedChanged(viewModel) { resumed ->
+        // A new visit can reuse the composition of the leaving entry.
+        if (resumed) frozenState = null
+        viewModel.onLifecycleChanged(resumed)
+    }
     DisposableEffect(viewModel, activity) {
         onDispose { viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations) }
     }
