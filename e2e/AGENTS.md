@@ -20,7 +20,7 @@ Maestro uses the `text` field as a **full-string regex** per accessibility node 
 | ------------------------- | --------------------- |
 | Exact match               | `"alex\\.dev"`        |
 | Substring                 | `".*alex\\.dev.*"`    |
-| Case-insensitive          | `"(?i)alex\\.dev"`    |
+| Case-insensitive          | `"alex\\.dev"` (Maestro ignores case by default, so `"A–Z"` also matches `"a–z"`) |
 | Literal dot (e.g. domain) | `".*github\\.com.*"`  |
 
 Avoid asserting on folder labels like `"github.com/"` — the trailing slash and `.` require escaping. Prefer asserting on plain entry names (`"alex\\.dev"`).

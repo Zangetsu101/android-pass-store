@@ -24,6 +24,47 @@ appId: com.zangetsu101.pass
 - assertVisible: "excellent · 210 bits"
 - assertVisible: "reset"
 - takeScreenshot: "27-customize-32"
+# The chips report their state as checked. Maestro ignores case,
+# so these checks use chips that no other label matches, such as "0–9" and not "A–Z".
+- assertVisible:
+    checked: true
+    containsDescendants:
+      - text: "32"
+- assertVisible: "25\\*"
+- assertNotVisible:
+    checked: true
+    containsDescendants:
+      - text: "25\\*"
+- tapOn: "0–9"
+- assertVisible: "0–9"
+- assertNotVisible:
+    checked: true
+    containsDescendants:
+      - text: "0–9"
+- tapOn: "0–9"
+- assertVisible:
+    checked: true
+    containsDescendants:
+      - text: "0–9"
+- tapOn: "-_\\."
+- assertVisible:
+    checked: true
+    containsDescendants:
+      - text: "-_\\."
+- assertNotVisible:
+    checked: true
+    containsDescendants:
+      - text: "all"
+- tapOn: "all"
+- assertVisible:
+    checked: true
+    containsDescendants:
+      - text: "all"
+- assertNotVisible:
+    checked: true
+    containsDescendants:
+      - text: "-_\\."
+- assertVisible: "32 · A–z 0–9 !@#"
 - tapOn: "save entry"
 - extendedWaitUntil:
     visible:

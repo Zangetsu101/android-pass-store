@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,7 +38,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -130,11 +130,9 @@ internal fun CopyAfterSaveRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(enabled = enabled, role = Role.Switch, onClick = onToggle)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = "copy after saving"
-                    stateDescription = if (on) "on" else "off"
-                }.padding(horizontal = 2.dp, vertical = 6.dp),
+                .toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = { onToggle() })
+                .semantics { contentDescription = "copy after saving" }
+                .padding(horizontal = 2.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

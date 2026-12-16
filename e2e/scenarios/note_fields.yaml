@@ -24,8 +24,19 @@ appId: com.zangetsu101.pass
 # A copy shows the system clipboard overlay at the bottom of the screen.
 # The overlay can cover the new entry on Home and catch the tap on it.
 # The save command shows -c while copy after saving is on.
+# The checked state is on the toggle node that holds the "copy after saving" label.
+# A checked: false selector also matches the ancestors of the toggle, so the off check uses assertNotVisible.
+- assertVisible:
+    checked: true
+    containsDescendants:
+      - text: "copy after saving"
 - assertVisible: "> pass generate -c .*"
 - tapOn: "copy after saving"
+- assertVisible: "copy after saving"
+- assertNotVisible:
+    checked: true
+    containsDescendants:
+      - text: "copy after saving"
 - assertNotVisible: "> pass generate -c .*"
 - tapOn: "save entry"
 - extendedWaitUntil:

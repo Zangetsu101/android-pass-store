@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -258,6 +261,7 @@ internal fun CustomizePanel(
                         Chip(
                             label = set.label,
                             active = set in settings.sets,
+                            kind = ChipKind.Checkbox,
                             enabled = enabled,
                             onClick = { onChange(settings.toggle(set)) },
                             modifier = Modifier.weight(1f),
@@ -309,11 +313,12 @@ private fun LengthControls(
         StepButton("+", "longer", enabled && settings.length < MAX_LENGTH) { onChange(settings.withLength(settings.length + 1)) }
     }
     Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (length in lengthPresets) {
             Chip(
                 label = if (length == DEFAULT_LENGTH) "$length*" else "$length",
                 active = settings.length == length,
+                kind = ChipKind.RadioButton,
                 enabled = enabled,
                 onClick = { onChange(settings.withLength(length)) },
                 modifier = Modifier.weight(1f),
@@ -360,11 +365,12 @@ private fun SymbolControls(
                 .semantics { contentDescription = "allowed symbols" },
     )
     Spacer(Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((label, symbols) in listOf("all" to ALL_SYMBOLS, "safe  $SAFE_SYMBOLS" to SAFE_SYMBOLS, "-_." to "-_.")) {
             Chip(
                 label = label,
                 active = settings.symbols == symbols,
+                kind = ChipKind.RadioButton,
                 enabled = enabled,
                 onClick = { onChange(settings.withSymbols(symbols)) },
                 fontSize = 10.sp,
@@ -398,10 +404,16 @@ private fun StepButton(
     }
 }
 
+private enum class ChipKind {
+    Checkbox,
+    RadioButton,
+}
+
 @Composable
 private fun Chip(
     label: String,
     active: Boolean,
+    kind: ChipKind,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -414,9 +426,17 @@ private fun Chip(
                 .background(if (active) PassColorsDark.AccentDim else PassColorsDark.Surface, PassShapes.extraSmall)
                 .border(1.dp, if (active) PassColorsDark.Accent else PassColorsDark.Border2, PassShapes.extraSmall)
                 .clip(PassShapes.extraSmall)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .semantics { stateDescription = if (active) "on" else "off" }
-                .padding(horizontal = horizontalPadding, vertical = 5.dp),
+                .then(
+                    when (kind) {
+                        ChipKind.Checkbox -> {
+                            Modifier.toggleable(value = active, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
+                        }
+
+                        ChipKind.RadioButton -> {
+                            Modifier.selectable(selected = active, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+                        }
+                    },
+                ).padding(horizontal = horizontalPadding, vertical = 5.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
