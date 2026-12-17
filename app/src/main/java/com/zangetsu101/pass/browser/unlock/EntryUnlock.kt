@@ -38,7 +38,7 @@ internal class EntryUnlock(
 
     private val autoLock = AutoLock(scope, clock, ::lock)
     private var held: UnlockState = UnlockState.Idle
-    private var resumed: Boolean = false
+    private var started: Boolean = false
     private var decryptJob: Job? = null
     private var decryptingPath: String? = null
     private var clipClearJob: Job? = null
@@ -101,13 +101,9 @@ internal class EntryUnlock(
         publish()
     }
 
-    fun onLifecycleChanged(resumed: Boolean) {
-        if (autoLock.isExpired) {
-            forget()
-            held = UnlockState.Idle
-            onLock()
-        }
-        this.resumed = resumed
+    fun onStartedChanged(started: Boolean) {
+        if (started) lockIfExpired()
+        this.started = started
         publish()
     }
 
@@ -186,7 +182,7 @@ internal class EntryUnlock(
     }
 
     private fun publish() {
-        _state.value = if (resumed) held else UnlockState.Idle
+        _state.value = if (started) held else UnlockState.Idle
     }
 }
 

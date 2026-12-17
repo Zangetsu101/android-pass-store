@@ -43,7 +43,7 @@ import com.zangetsu101.pass.browser.edit.OtpStatusRow
 import com.zangetsu101.pass.browser.editor.EditorTopBar
 import com.zangetsu101.pass.browser.editor.SaveFooter
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
-import com.zangetsu101.pass.browser.platform.OnResumedChanged
+import com.zangetsu101.pass.browser.platform.OnStartedChanged
 import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.otp.OtpLabel
 import com.zangetsu101.pass.passstore.type
@@ -63,7 +63,7 @@ internal fun AddOtpForm(
     val unlocker = LocalEntryUnlocker.current
     val clipboardTimeoutSeconds by viewModel.clipboardTimeoutSeconds.collectAsState()
     BackHandler(enabled = !form.saving, onBack = onClose)
-    OnResumedChanged(viewModel, viewModel::onLifecycleChanged)
+    OnStartedChanged(viewModel, viewModel::onStartedChanged)
     val unlock = form.unlock
     val existing = form.target as? OtpTarget.Existing
     form.replaceToConfirm?.let { replaced ->

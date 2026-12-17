@@ -53,7 +53,6 @@ internal sealed class GitStatus {
 internal data class EntryDetailUiState(
     val entry: PassEntry,
     val unlockState: UnlockState = UnlockState.Idle,
-    val resumed: Boolean = false,
     val gitStatus: GitStatus = GitStatus.Loading,
     val clipboardTimeoutSeconds: Int = 45,
     val mode: EntryDetailMode = EntryDetailMode.ViewEntry,
@@ -145,16 +144,7 @@ internal class EntryDetailViewModel
             authenticate(unlocker)
         }
 
-        fun onScreenDisposed(changingConfigurations: Boolean) {
-            if (!changingConfigurations) lock()
-        }
-
-        fun onLifecycleChanged(resumed: Boolean) {
-            unlock.onLifecycleChanged(resumed)
-            localState.update { it.copy(resumed = resumed) }
-        }
-
-        fun lock() = unlock.lock()
+        fun onStartedChanged(started: Boolean) = unlock.onStartedChanged(started)
 
         fun authenticate(unlocker: EntryUnlocker) = unlock.decrypt(entry, unlocker)
 
@@ -181,7 +171,7 @@ internal class EntryDetailViewModel
             viewModelScope.launch {
                 try {
                     entryWriter.delete(entry, digest)
-                    lock()
+                    unlock.lock()
                     localState.update { it.copy(deletion = EntryDeletion.Deleted) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

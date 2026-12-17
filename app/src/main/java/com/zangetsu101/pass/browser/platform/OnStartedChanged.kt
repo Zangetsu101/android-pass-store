@@ -10,9 +10,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @Composable
-internal fun OnResumedChanged(
+internal fun OnStartedChanged(
     key: Any,
-    onChange: (resumed: Boolean) -> Unit,
+    onChange: (started: Boolean) -> Unit,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnChange by rememberUpdatedState(onChange)
@@ -20,8 +20,8 @@ internal fun OnResumedChanged(
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_RESUME -> currentOnChange(true)
-                    Lifecycle.Event.ON_PAUSE -> currentOnChange(false)
+                    Lifecycle.Event.ON_START -> currentOnChange(true)
+                    Lifecycle.Event.ON_STOP -> currentOnChange(false)
                     else -> Unit
                 }
             }

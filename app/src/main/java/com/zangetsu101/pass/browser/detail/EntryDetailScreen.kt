@@ -2,7 +2,6 @@
 package com.zangetsu101.pass.browser.detail
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,12 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,13 +58,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zangetsu101.pass.browser.edit.EntryEditorScreen
 import com.zangetsu101.pass.browser.platform.LocalEntryUnlocker
-import com.zangetsu101.pass.browser.platform.OnResumedChanged
+import com.zangetsu101.pass.browser.platform.OnStartedChanged
 import com.zangetsu101.pass.browser.unlock.Copied
 import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.otp.Otp
@@ -94,30 +87,11 @@ internal fun EntryDetailScreen(
     sessionActive: Boolean,
     onSessionRequired: () -> Unit,
 ) {
-    val liveState = viewModel.state.collectAsState().value
-    // Navigation 3 keeps the leaving entry composed and pauses it during the exit transition.
-    var frozenState by remember { mutableStateOf<EntryDetailUiState?>(null) }
-    val state = frozenState ?: liveState
-    val activity = LocalActivity.current as FragmentActivity
+    val state = viewModel.state.collectAsState().value
     val unlocker = LocalEntryUnlocker.current
-
     val deleting = state.deletion == EntryDeletion.Deleting
-    val leaveEntry = {
-        if (!deleting && frozenState == null) {
-            frozenState = liveState
-            viewModel.lock()
-            onBack()
-        }
-    }
 
-    OnResumedChanged(viewModel) { resumed ->
-        // A new visit can reuse the composition of the leaving entry.
-        if (resumed) frozenState = null
-        viewModel.onLifecycleChanged(resumed)
-    }
-    DisposableEffect(viewModel, activity) {
-        onDispose { viewModel.onScreenDisposed(changingConfigurations = activity.isChangingConfigurations) }
-    }
+    OnStartedChanged(viewModel, viewModel::onStartedChanged)
 
     if (state.deletion == EntryDeletion.Deleted) {
         LaunchedEffect(Unit) { onBack() }
@@ -139,7 +113,7 @@ internal fun EntryDetailScreen(
         EntryEditorScreen(mode.draft, viewModel)
         return
     }
-    BackHandler(onBack = leaveEntry)
+    BackHandler(enabled = deleting) {}
 
     val unlockState = state.unlockState
 
@@ -170,7 +144,8 @@ internal fun EntryDetailScreen(
                     label = headerLabel(state.entry),
                     name = unlockState.headerName(state.entry),
                     isCard = state.entry.isCard,
-                    onBack = leaveEntry,
+                    onBack = onBack,
+                    backEnabled = !deleting,
                 )
                 HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
 
@@ -255,7 +230,7 @@ internal fun EntryDetailScreen(
                 }
             }
 
-            if (!deleting && state.resumed && unlockState is UnlockState.Idle) {
+            if (!deleting && unlockState is UnlockState.Idle) {
                 PassPrimaryButton(
                     onClick = { viewModel.authenticate(unlocker) },
                     label = "decrypt",
@@ -281,6 +256,7 @@ private fun EntryTopBar(
     name: String,
     isCard: Boolean,
     onBack: () -> Unit,
+    backEnabled: Boolean = true,
 ) {
     Row(
         modifier =
@@ -289,7 +265,7 @@ private fun EntryTopBar(
                 .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack, modifier = Modifier.size(24.dp)) {
+        IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(24.dp)) {
             Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                 contentDescription = "back",

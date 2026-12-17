@@ -50,7 +50,7 @@ class AddOtpFormTest {
     }
 
     @Test
-    fun `the replace dialog names the old OTP Line and hides only while the screen is paused`() =
+    fun `the replace dialog names the old OTP Line and hides only while the screen is stopped`() =
         runComposeUiTest {
             val vm = showDecryptedForm(oldOtpLine = "otpauth://totp/GitHub:alice-old?secret=MY")
 
@@ -58,10 +58,10 @@ class AddOtpFormTest {
             onNodeWithText("replace the otp of dev/github.com/alice?").assertIsDisplayed()
             onNodeWithText("was GitHub · alice-old · git history keeps the old otp line").assertIsDisplayed()
 
-            runOnIdle { vm.onLifecycleChanged(resumed = false) }
+            runOnIdle { vm.onStartedChanged(started = false) }
             onNodeWithText("replace the otp of dev/github.com/alice?").assertDoesNotExist()
 
-            runOnIdle { vm.onLifecycleChanged(resumed = true) }
+            runOnIdle { vm.onStartedChanged(started = true) }
             onNodeWithText("replace the otp of dev/github.com/alice?").assertIsDisplayed()
         }
 
