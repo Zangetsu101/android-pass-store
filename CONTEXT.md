@@ -152,13 +152,14 @@ Relationships:
 
 - An **External Credential Surface** always requires fresh biometric confirmation before releasing a secret.
 - The internal app browser may use the active session/passphrase cache; external credential surfaces may not.
+- An open editor draft is not an **Unlocked Entry**.
 
 **Unlocked Entry**:
-The **Entry Text** of one entry that a screen holds in memory after a decrypt. A screen that is paused does not show it.
+The **Entry Text** of one entry that a screen holds in memory after a decrypt. A screen hides it when the app goes out of view, checks **Auto-lock** when it comes back into view, and keeps showing it when it is in view but not in focus.
 _Avoid_: session, held entry
 
 **Auto-lock**:
-The app forgets an Unlocked Entry 60 seconds after the decrypt, when the session ends, or when the user locks it. A reveal or a copy does not extend the 60 seconds.
+The app forgets an Unlocked Entry 60 seconds after the decrypt, when the session ends, when the user leaves the screen, or when the user locks it. A reveal or a copy does not extend the 60 seconds.
 _Avoid_: session timeout (that term is for the passphrase cache)
 
 **Fill Target**:

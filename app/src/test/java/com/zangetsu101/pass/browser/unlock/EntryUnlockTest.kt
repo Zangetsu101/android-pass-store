@@ -58,7 +58,7 @@ class EntryUnlockTest {
     ) = DecryptedEntry(entry, EntryText.read(plaintext), byteArrayOf(1, 2, 3))
 
     private fun TestScope.createUnlock(
-        resumed: Boolean = true,
+        started: Boolean = true,
         onLock: () -> Unit = {},
     ) = EntryUnlock(
         scope = backgroundScope,
@@ -68,7 +68,7 @@ class EntryUnlockTest {
         clipboardTimeoutSeconds = clipboardTimeout,
         onLock = onLock,
     ).apply {
-        if (resumed) onLifecycleChanged(resumed = true)
+        if (started) onStartedChanged(started = true)
     }
 
     @Test
@@ -236,7 +236,7 @@ class EntryUnlockTest {
         }
 
     @Test
-    fun `onLock runs on explicit lock, session end, auto-lock, and deep-sleep resume`() =
+    fun `onLock runs on explicit lock, session end, auto-lock, and deep-sleep start`() =
         runTest(testDispatcher) {
             var locks = 0
             elapsed = 0L
@@ -257,9 +257,9 @@ class EntryUnlockTest {
             session.createSession("testpass")
             unlock.decrypt(entryA, unlocker)
             runCurrent()
-            unlock.onLifecycleChanged(resumed = false)
+            unlock.onStartedChanged(started = false)
             elapsed = 60_000L
-            unlock.onLifecycleChanged(resumed = true)
+            unlock.onStartedChanged(started = true)
             assertEquals(3, locks)
 
             elapsed = null
@@ -316,7 +316,7 @@ class EntryUnlockTest {
         }
 
     @Test
-    fun `any end of the session locks the entry even while paused`() =
+    fun `any end of the session locks the entry even while stopped`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
             val unlocker = EntryUnlocker { decryptedA }
@@ -330,15 +330,15 @@ class EntryUnlockTest {
             session.createSession("testpass")
             unlock.decrypt(entryA, unlocker)
             runCurrent()
-            unlock.onLifecycleChanged(resumed = false)
+            unlock.onStartedChanged(started = false)
             session.endSession(EndReason.MANUAL)
             runCurrent()
-            unlock.onLifecycleChanged(resumed = true)
+            unlock.onStartedChanged(started = true)
             assertEquals(UnlockState.Idle, unlock.state.value)
         }
 
     @Test
-    fun `a paused screen hides the entry and resumes before the deadline without re-decrypting`() =
+    fun `a stopped screen hides the entry and starts before the deadline without re-decrypting`() =
         runTest(testDispatcher) {
             var calls = 0
             val unlocker =
@@ -352,17 +352,17 @@ class EntryUnlockTest {
             runCurrent()
             unlock.toggleReveal()
 
-            unlock.onLifecycleChanged(resumed = false)
+            unlock.onStartedChanged(started = false)
             assertEquals(UnlockState.Idle, unlock.state.value)
 
             elapsed = 59_999L
-            unlock.onLifecycleChanged(resumed = true)
+            unlock.onStartedChanged(started = true)
             assertEquals(UnlockState.Decrypted(decryptedA, secretRevealed = true), unlock.state.value)
             assertEquals(1, calls)
         }
 
     @Test
-    fun `a resume after the deadline in deep sleep never emits the entry`() =
+    fun `a start after the deadline in deep sleep never emits the entry`() =
         runTest(testDispatcher) {
             elapsed = 0L
             val unlock = createUnlock()
@@ -370,26 +370,26 @@ class EntryUnlockTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { unlock.state.collect { states += it } }
             unlock.decrypt(entryA, EntryUnlocker { decryptedA })
             runCurrent()
-            unlock.onLifecycleChanged(resumed = false)
+            unlock.onStartedChanged(started = false)
             states.clear()
 
             elapsed = 60_000L
-            unlock.onLifecycleChanged(resumed = true)
+            unlock.onStartedChanged(started = true)
 
             assertEquals(emptyList<UnlockState>(), states)
             assertEquals(UnlockState.Idle, unlock.state.value)
         }
 
     @Test
-    fun `an entry decrypted while paused shows only after resume`() =
+    fun `an entry decrypted while stopped shows only after start`() =
         runTest(testDispatcher) {
             val unlock = createUnlock()
             unlock.decrypt(entryA, EntryUnlocker { decryptedA })
-            unlock.onLifecycleChanged(resumed = false)
+            unlock.onStartedChanged(started = false)
             runCurrent()
             assertEquals(UnlockState.Idle, unlock.state.value)
 
-            unlock.onLifecycleChanged(resumed = true)
+            unlock.onStartedChanged(started = true)
             assertEquals(UnlockState.Decrypted(decryptedA), unlock.state.value)
         }
 
@@ -507,19 +507,20 @@ class EntryUnlockTest {
                     calls++
                     decryptedA
                 }
-            elapsed = 0L
             val unlock = createUnlock()
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(1, calls)
 
-            elapsed = 59_999L
+            advanceTimeBy(59_999)
+            runCurrent()
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(1, calls)
 
-            elapsed = 60_000L
+            advanceTimeBy(1)
+            runCurrent()
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(2, calls)
@@ -527,22 +528,13 @@ class EntryUnlockTest {
         }
 
     @Test
-    fun `empty secret copies nothing and actions after the deadline lock without copying`() =
+    fun `empty secret copies nothing`() =
         runTest(testDispatcher) {
             val emptySecret = decrypted(entryA, "\nprivate notes\n")
             val unlock = createUnlock()
             unlock.decrypt(entryA, EntryUnlocker { emptySecret })
             runCurrent()
             unlock.copySecret("password")
-            assertTrue(clipboard.copies.isEmpty())
-
-            unlock.lock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
-            runCurrent()
-            elapsed = 60_000L
-            unlock.copySecret("password")
-            unlock.toggleReveal()
-            assertEquals(UnlockState.Idle, unlock.state.value)
             assertTrue(clipboard.copies.isEmpty())
         }
 

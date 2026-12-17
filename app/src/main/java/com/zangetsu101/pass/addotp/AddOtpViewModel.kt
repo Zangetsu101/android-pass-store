@@ -232,7 +232,7 @@ internal class AddOtpViewModel
             unlock.decrypt(target.entry, unlocker)
         }
 
-        fun onLifecycleChanged(resumed: Boolean) = unlock.onLifecycleChanged(resumed)
+        fun onStartedChanged(started: Boolean) = unlock.onStartedChanged(started)
 
         fun lock() = unlock.lock()
 

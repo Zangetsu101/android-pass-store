@@ -98,7 +98,7 @@ class AddOtpViewModelTest {
                 preferences,
             )
         runCurrent()
-        vm.onLifecycleChanged(resumed = true)
+        vm.onStartedChanged(started = true)
         runCurrent()
         return vm
     }
@@ -375,18 +375,18 @@ class AddOtpViewModelTest {
         }
 
     @Test
-    fun `a paused screen hides the replace dialog and restores it on resume before the deadline`() =
+    fun `a stopped screen hides the replace dialog and restores it on start before the deadline`() =
         addOtpTest {
             store.write(GITHUB, "pw\notpauth://totp/GitHub:alice-old?secret=MY\n")
             val vm = decrypted()
             vm.save()
             assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
 
-            vm.onLifecycleChanged(resumed = false)
+            vm.onStartedChanged(started = false)
             assertNull(vm.form.replaceToConfirm)
 
             elapsed = testScheduler.currentTime + 59_999
-            vm.onLifecycleChanged(resumed = true)
+            vm.onStartedChanged(started = true)
             assertEquals("GitHub · alice-old", vm.form.replaceToConfirm?.name)
         }
 

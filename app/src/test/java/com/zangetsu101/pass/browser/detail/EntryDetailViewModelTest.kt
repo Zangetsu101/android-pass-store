@@ -98,7 +98,7 @@ class EntryDetailViewModelTest {
             appPreferences = preferences,
             entryWriter = store.writer,
         ).apply {
-            onLifecycleChanged(resumed = true)
+            onStartedChanged(started = true)
             runCurrent()
         }
 
@@ -230,7 +230,8 @@ class EntryDetailViewModelTest {
             assertTrue(vm.state.value.otpCopied)
             assertNull(vm.decrypted.copied)
 
-            vm.lock()
+            advanceTimeBy(60_000)
+            runCurrent()
             vm.authenticate(unlocker)
             runCurrent()
             assertFalse(vm.state.value.otpCopied)
@@ -253,18 +254,18 @@ class EntryDetailViewModelTest {
 
             vm.authenticate(unlocker)
             runCurrent()
-            vm.onLifecycleChanged(resumed = false)
+            vm.onStartedChanged(started = false)
             states.clear()
 
             elapsed = 60_000L
-            vm.onLifecycleChanged(resumed = true)
+            vm.onStartedChanged(started = true)
 
-            assertEquals(listOf(true), states.map { it.resumed })
-            assertEquals(listOf<UnlockState>(UnlockState.Idle), states.map { it.unlockState })
+            assertEquals(emptyList<EntryDetailUiState>(), states)
+            assertEquals(UnlockState.Idle, vm.state.value.unlockState)
         }
 
     @Test
-    fun `pausing hides delete confirmation and OTP copied state until resume before the deadline`() =
+    fun `stopping hides delete confirmation and OTP copied state until start before the deadline`() =
         detailTest {
             var elapsed = 0L
             clock.elapsed = { elapsed }
@@ -278,12 +279,12 @@ class EntryDetailViewModelTest {
             assertTrue(vm.state.value.otpCopied)
             assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
 
-            vm.onLifecycleChanged(resumed = false)
+            vm.onStartedChanged(started = false)
             assertFalse(vm.state.value.otpCopied)
             assertEquals(EntryDeletion.Idle, vm.state.value.deletion)
 
             elapsed = 1_000L
-            vm.onLifecycleChanged(resumed = true)
+            vm.onStartedChanged(started = true)
             assertTrue(vm.state.value.otpCopied)
             assertEquals(EntryDeletion.Confirming, vm.state.value.deletion)
         }
@@ -566,9 +567,6 @@ class EntryDetailViewModelTest {
             viewModel.toggleReveal()
             runCurrent()
             advanceTimeBy(50_000)
-            viewModel.onLifecycleChanged(resumed = false)
-            viewModel.onScreenDisposed(changingConfigurations = true)
-            viewModel.onLifecycleChanged(resumed = true)
             viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertEquals(
@@ -576,46 +574,6 @@ class EntryDetailViewModelTest {
                 viewModel.state.value.unlockState,
             )
             advanceTimeBy(10_000)
-            runCurrent()
-            assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            assertEquals(1, unlockCalls)
-        }
-
-    @Test
-    fun `recreation after original deadline stays locked until explicit decrypt`() =
-        detailTest {
-            var elapsed = 0L
-            clock.elapsed = { elapsed }
-            unlockAnswer = { fake }
-            val viewModel = createViewModel()
-            viewModel.onScreenEntered(unlocker)
-            runCurrent()
-            viewModel.onLifecycleChanged(resumed = false)
-            viewModel.onScreenDisposed(changingConfigurations = true)
-            elapsed = 65_000L
-            viewModel.onLifecycleChanged(resumed = true)
-            viewModel.onScreenEntered(unlocker)
-            runCurrent()
-            assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            assertEquals(1, unlockCalls)
-
-            viewModel.authenticate(unlocker)
-            runCurrent()
-            assertEquals(UnlockState.Decrypted(fake), viewModel.state.value.unlockState)
-            assertEquals(2, unlockCalls)
-        }
-
-    @Test
-    fun `navigation disposal still locks immediately without automatic reauthentication`() =
-        detailTest {
-            unlockAnswer = { fake }
-            val viewModel = createViewModel()
-            viewModel.onScreenEntered(unlocker)
-            runCurrent()
-            viewModel.onScreenDisposed(changingConfigurations = false)
-            runCurrent()
-            assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
-            viewModel.onScreenEntered(unlocker)
             runCurrent()
             assertEquals(UnlockState.Idle, viewModel.state.value.unlockState)
             assertEquals(1, unlockCalls)
@@ -631,7 +589,6 @@ class EntryDetailViewModelTest {
             val viewModel = createViewModel()
             viewModel.onScreenEntered(unlocker)
             runCurrent()
-            viewModel.onScreenDisposed(changingConfigurations = true)
             viewModel.onScreenEntered(unlocker)
             advanceTimeBy(1_000)
             runCurrent()

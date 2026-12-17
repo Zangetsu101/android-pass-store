@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser.detail
 
+import android.app.Activity
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -11,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -24,6 +27,7 @@ import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.preferences.AppPreferences
 import com.zangetsu101.pass.testing.FakeSessionOperations
 import com.zangetsu101.pass.testing.TestPassStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +39,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -50,6 +53,13 @@ class EntryDetailScreenTest {
     private val store by lazy { TestPassStore(File(tempDir.root, "store"), scope, Dispatchers.Unconfined) }
     private val clipboard = FakeSecretClipboard()
     private var backCalls = 0
+    private var backDispatcher: OnBackPressedDispatcher? = null
+
+    private val activity =
+        object : Activity(), LifecycleOwner {
+            val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = registry
+        }
 
     /** Replaces the lifecycle that Navigation 3 gives each entry. */
     private val entryLifecycle =
@@ -64,56 +74,67 @@ class EntryDetailScreenTest {
     }
 
     @Test
-    fun `back locks the entry and keeps the decrypted content on screen while the entry pauses`() =
+    fun `the decrypted entry stays on screen when Navigation 3 drops the entry lifecycle on pop`() =
         runComposeUiTest {
-            val vm = showDecryptedEntry()
+            showDecryptedEntry()
 
             onNodeWithContentDescription("back").performClick()
+            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.CREATED }
 
             assertEquals(1, backCalls)
-            assertEquals(UnlockState.Idle, vm.state.value.unlockState)
             onNodeWithText("reveal").assertIsDisplayed()
             onNodeWithText("decrypt").assertDoesNotExist()
+        }
 
-            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.STARTED }
+    @Test
+    fun `the decrypted entry stays on screen while the activity is paused`() =
+        runComposeUiTest {
+            showDecryptedEntry()
+
+            runOnIdle { activity.registry.currentState = Lifecycle.State.STARTED }
 
             onNodeWithText("reveal").assertIsDisplayed()
+            onNodeWithText("decrypt").assertDoesNotExist()
         }
 
     @Test
-    fun `a second back during the exit does nothing`() =
+    fun `a stopped activity shows the locked entry`() =
         runComposeUiTest {
             showDecryptedEntry()
 
-            onNodeWithContentDescription("back").performClick()
-            onNodeWithContentDescription("back").performClick()
-
-            assertEquals(1, backCalls)
-            onNodeWithText("reveal").assertIsDisplayed()
-        }
-
-    @Test
-    fun `copy on the screen that the user left copies nothing`() =
-        runComposeUiTest {
-            showDecryptedEntry()
-
-            onNodeWithContentDescription("back").performClick()
-            onNodeWithText("copy").performClick()
-
-            assertEquals(emptyList<Any>(), clipboard.copies)
-        }
-
-    @Test
-    fun `a new visit to the screen that the user left shows the locked entry`() =
-        runComposeUiTest {
-            showDecryptedEntry()
-            onNodeWithContentDescription("back").performClick()
-            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.STARTED }
-
-            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.RESUMED }
+            runOnIdle { activity.registry.currentState = Lifecycle.State.CREATED }
 
             onNodeWithText("decrypt").assertIsDisplayed()
             onNodeWithText("reveal").assertDoesNotExist()
+        }
+
+    @Test
+    fun `system back leaves the entry when not deleting`() =
+        runComposeUiTest {
+            showDecryptedEntry()
+
+            runOnIdle { checkNotNull(backDispatcher).onBackPressed() }
+
+            assertEquals(1, backCalls)
+        }
+
+    @Test
+    fun `back during a delete does nothing`() =
+        runComposeUiTest {
+            val pendingDelete = CompletableDeferred<Unit>()
+            store.git.commitAnswer = { pendingDelete.await() }
+            val vm = showDecryptedEntry()
+            runOnIdle {
+                vm.requestDelete()
+                vm.confirmDelete()
+            }
+            waitUntil { vm.state.value.deletion == EntryDeletion.Deleting }
+
+            onNodeWithContentDescription("back").performClick()
+            runOnIdle { checkNotNull(backDispatcher).onBackPressed() }
+
+            assertEquals(0, backCalls)
+            pendingDelete.complete(Unit)
         }
 
     private fun ComposeUiTest.showDecryptedEntry(): EntryDetailViewModel {
@@ -131,8 +152,9 @@ class EntryDetailScreenTest {
                 store.writer,
             )
         val unlocker = EntryUnlocker { store.decrypt(it) }
-        val activity = Robolectric.buildActivity(FragmentActivity::class.java).create().get()
         setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            BackHandler(onBack = { backCalls++ })
             CompositionLocalProvider(
                 LocalActivity provides activity,
                 LocalEntryUnlocker provides unlocker,
