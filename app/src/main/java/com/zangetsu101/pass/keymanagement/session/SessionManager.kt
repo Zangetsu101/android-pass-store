@@ -33,6 +33,7 @@ class SessionManager
         private val biometricPrompter: BiometricPrompter,
         private val sessionTimer: SessionTimer,
         private val sessionAlarm: SessionAlarm,
+        private val bootTime: BootTime,
         private val appPreferences: AppPreferences,
         private val clock: Clock,
         @AppBackgroundScope private val scope: CoroutineScope,
@@ -45,25 +46,31 @@ class SessionManager
 
         init {
             val lastTouched = runBlocking { appPreferences.sessionLastTouched.first() }
-            val hasSession = keyStore.exists()
-
-            if (lastTouched != -1L && hasSession) {
-                _sessionState.value = SessionState.Active
-                sessionTimer.start()
-                scope.launch {
-                    val timeoutMs = appPreferences.sessionTimeoutMinutes.first() * 60_000L
-                    if (timeoutMs > 0L) {
-                        val elapsed = clock.millis() - lastTouched
-                        startTimeout(timeoutMs - elapsed)
-                    }
-                }
-            }
+            if (lastTouched != -1L && keyStore.exists()) resumeSession(lastTouched)
 
             scope.launch {
                 appPreferences.sessionTimeoutMinutes.distinctUntilChanged().drop(1).collect {
                     if (sessionState.value is SessionState.Active) endSession(EndReason.TIMEOUT_CHANGED)
                 }
             }
+        }
+
+        /** The timer is a foreground service, and a stop just after its start crashes the app. */
+        private fun resumeSession(lastTouched: Long) {
+            // Not BOOT_COMPLETED: Android 15 also sends it when the user opens the app after a force stop.
+            if (lastTouched < bootTime.millis()) {
+                endSession(EndReason.MANUAL)
+                return
+            }
+            val timeoutMs = runBlocking { timeoutMs() }
+            val remainingMs = timeoutMs - (clock.millis() - lastTouched)
+            if (timeoutMs > 0L && remainingMs <= 0L) {
+                endSession(EndReason.TIMEOUT)
+                return
+            }
+            _sessionState.value = SessionState.Active
+            sessionTimer.start()
+            if (timeoutMs > 0L) startTimeout(remainingMs)
         }
 
         override suspend fun createSession(passphrase: String) {
@@ -94,19 +101,17 @@ class SessionManager
             sessionTimer.start()
             timeoutJob?.cancel()
             scope.launch {
-                val timeoutMs = appPreferences.sessionTimeoutMinutes.first() * 60_000L
+                val timeoutMs = timeoutMs()
                 if (timeoutMs <= 0L) return@launch
                 appPreferences.setSessionLastTouched(clock.millis())
                 startTimeout(timeoutMs)
             }
         }
 
+        private suspend fun timeoutMs() = appPreferences.sessionTimeoutMinutes.first() * 60_000L
+
         private fun startTimeout(delayMs: Long) {
             timeoutJob?.cancel()
-            if (delayMs <= 0L) {
-                endSession(EndReason.TIMEOUT)
-                return
-            }
             // delay() pauses during deep sleep; the alarm ends the session on wall-clock time.
             sessionAlarm.schedule(clock.millis() + delayMs)
             timeoutJob =

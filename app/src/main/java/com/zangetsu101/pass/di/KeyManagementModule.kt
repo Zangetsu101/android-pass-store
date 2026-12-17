@@ -20,9 +20,11 @@ import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PassphraseProtect
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.PrivateKeyMaterialValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.ReusableGitSshSubkeyValidation
 import com.zangetsu101.pass.keymanagement.gpg.importvalidation.SubkeyValidityValidation
+import com.zangetsu101.pass.keymanagement.session.AndroidBootTime
 import com.zangetsu101.pass.keymanagement.session.AndroidSessionAlarm
 import com.zangetsu101.pass.keymanagement.session.AndroidSessionTimer
 import com.zangetsu101.pass.keymanagement.session.BiometricPrompter
+import com.zangetsu101.pass.keymanagement.session.BootTime
 import com.zangetsu101.pass.keymanagement.session.CachedPassphrase
 import com.zangetsu101.pass.keymanagement.session.CachingPassphraseProvider
 import com.zangetsu101.pass.keymanagement.session.DirectPassphrase
@@ -69,6 +71,9 @@ abstract class KeyManagementModule {
     @Binds
     @Singleton
     abstract fun bindSessionAlarm(impl: AndroidSessionAlarm): SessionAlarm
+
+    @Binds
+    abstract fun bindBootTime(impl: AndroidBootTime): BootTime
 
     @Binds
     @Singleton
