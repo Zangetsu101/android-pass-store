@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.browser.detail
 
+import android.app.Activity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ComposeUiTest
@@ -53,6 +55,12 @@ class EntryDetailScreenTest {
     private var backCalls = 0
     private var backDispatcher: OnBackPressedDispatcher? = null
 
+    private val activity =
+        object : Activity(), LifecycleOwner {
+            val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+            override val lifecycle: Lifecycle get() = registry
+        }
+
     /** Replaces the lifecycle that Navigation 3 gives each entry. */
     private val entryLifecycle =
         object : LifecycleOwner {
@@ -66,12 +74,12 @@ class EntryDetailScreenTest {
     }
 
     @Test
-    fun `the decrypted entry stays on screen while the entry pauses during the exit`() =
+    fun `the decrypted entry stays on screen when Navigation 3 drops the entry lifecycle on pop`() =
         runComposeUiTest {
             showDecryptedEntry()
 
             onNodeWithContentDescription("back").performClick()
-            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.STARTED }
+            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.CREATED }
 
             assertEquals(1, backCalls)
             onNodeWithText("reveal").assertIsDisplayed()
@@ -79,11 +87,22 @@ class EntryDetailScreenTest {
         }
 
     @Test
-    fun `a stopped screen shows the locked entry`() =
+    fun `the decrypted entry stays on screen while the activity is paused`() =
         runComposeUiTest {
             showDecryptedEntry()
 
-            runOnIdle { entryLifecycle.registry.currentState = Lifecycle.State.CREATED }
+            runOnIdle { activity.registry.currentState = Lifecycle.State.STARTED }
+
+            onNodeWithText("reveal").assertIsDisplayed()
+            onNodeWithText("decrypt").assertDoesNotExist()
+        }
+
+    @Test
+    fun `a stopped activity shows the locked entry`() =
+        runComposeUiTest {
+            showDecryptedEntry()
+
+            runOnIdle { activity.registry.currentState = Lifecycle.State.CREATED }
 
             onNodeWithText("decrypt").assertIsDisplayed()
             onNodeWithText("reveal").assertDoesNotExist()
@@ -137,6 +156,7 @@ class EntryDetailScreenTest {
             backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             BackHandler(onBack = { backCalls++ })
             CompositionLocalProvider(
+                LocalActivity provides activity,
                 LocalEntryUnlocker provides unlocker,
                 LocalLifecycleOwner provides entryLifecycle,
             ) {

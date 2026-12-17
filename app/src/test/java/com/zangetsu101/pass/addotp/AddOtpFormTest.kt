@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.addotp
 
+import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,7 +17,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zangetsu101.pass.browser.platform.EntryUnlocker
 import com.zangetsu101.pass.browser.platform.FakeBrowserClock
 import com.zangetsu101.pass.browser.platform.FakeSecretClipboard
@@ -47,8 +48,8 @@ class AddOtpFormTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val store by lazy { TestPassStore(File(tempDir.root, "store"), scope, Dispatchers.Unconfined) }
-    private val formLifecycle =
-        object : LifecycleOwner {
+    private val activity =
+        object : Activity(), LifecycleOwner {
             val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
             override val lifecycle: Lifecycle get() = registry
         }
@@ -67,13 +68,13 @@ class AddOtpFormTest {
             onNodeWithText("replace the otp of dev/github.com/alice?").assertIsDisplayed()
             onNodeWithText("was GitHub · alice-old · git history keeps the old otp line").assertIsDisplayed()
 
-            runOnIdle { formLifecycle.registry.currentState = Lifecycle.State.STARTED }
+            runOnIdle { activity.registry.currentState = Lifecycle.State.STARTED }
             onNodeWithText("replace the otp of dev/github.com/alice?").assertIsDisplayed()
 
-            runOnIdle { formLifecycle.registry.currentState = Lifecycle.State.CREATED }
+            runOnIdle { activity.registry.currentState = Lifecycle.State.CREATED }
             onNodeWithText("replace the otp of dev/github.com/alice?").assertDoesNotExist()
 
-            runOnIdle { formLifecycle.registry.currentState = Lifecycle.State.STARTED }
+            runOnIdle { activity.registry.currentState = Lifecycle.State.STARTED }
             onNodeWithText("replace the otp of dev/github.com/alice?").assertIsDisplayed()
         }
 
@@ -134,8 +135,8 @@ class AddOtpFormTest {
         val unlocker = EntryUnlocker { store.decrypt(it) }
         setContent {
             CompositionLocalProvider(
+                LocalActivity provides activity,
                 LocalEntryUnlocker provides unlocker,
-                LocalLifecycleOwner provides formLifecycle,
             ) {
                 val state by vm.state.collectAsState()
                 (state as? AddOtpUiState.Form)?.let { AddOtpForm(vm, it, onClose = {}) }
