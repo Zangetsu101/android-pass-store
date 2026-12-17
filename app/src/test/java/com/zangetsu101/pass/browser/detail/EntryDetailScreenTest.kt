@@ -90,6 +90,16 @@ class EntryDetailScreenTest {
         }
 
     @Test
+    fun `system back leaves the entry when not deleting`() =
+        runComposeUiTest {
+            showDecryptedEntry()
+
+            runOnIdle { checkNotNull(backDispatcher).onBackPressed() }
+
+            assertEquals(1, backCalls)
+        }
+
+    @Test
     fun `back during a delete does nothing`() =
         runComposeUiTest {
             val pendingDelete = CompletableDeferred<Unit>()
