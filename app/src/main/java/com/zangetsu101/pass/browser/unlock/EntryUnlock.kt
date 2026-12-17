@@ -57,7 +57,6 @@ internal class EntryUnlock(
         entry: PassEntry,
         unlocker: EntryUnlocker,
     ) {
-        lockIfExpired()
         if (held is UnlockState.Decrypting && decryptingPath == entry.path) return
         if ((held as? UnlockState.Decrypted)?.path == entry.path) return
         forget()
@@ -115,7 +114,7 @@ internal class EntryUnlock(
     fun clearCopied() {
         clipClearJob?.cancel()
         clipClearJob = null
-        val current = decrypted() ?: return
+        val current = held as? UnlockState.Decrypted ?: return
         if (current.copied != null) {
             held = current.copy(copied = null)
             publish()
@@ -123,25 +122,25 @@ internal class EntryUnlock(
     }
 
     fun toggleReveal() {
-        val current = decrypted() ?: return
+        val current = held as? UnlockState.Decrypted ?: return
         held = current.toggleSecret()
         publish()
     }
 
     fun toggleField(index: Int) {
-        val current = decrypted() ?: return
+        val current = held as? UnlockState.Decrypted ?: return
         held = current.toggleField(index)
         publish()
     }
 
     fun copySecret(label: String) {
-        val current = decrypted() ?: return
+        val current = held as? UnlockState.Decrypted ?: return
         if (current.secret.isEmpty()) return
         copy(current, label, current.secret, Copied.Secret)
     }
 
     fun copyField(index: Int) {
-        val current = decrypted() ?: return
+        val current = held as? UnlockState.Decrypted ?: return
         val field = current.fields.getOrNull(index) ?: return
         copy(current, field.key, field.value, Copied.Field(index))
     }

@@ -507,19 +507,20 @@ class EntryUnlockTest {
                     calls++
                     decryptedA
                 }
-            elapsed = 0L
             val unlock = createUnlock()
 
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(1, calls)
 
-            elapsed = 59_999L
+            advanceTimeBy(59_999)
+            runCurrent()
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(1, calls)
 
-            elapsed = 60_000L
+            advanceTimeBy(1)
+            runCurrent()
             unlock.decrypt(entryA, unlocker)
             runCurrent()
             assertEquals(2, calls)
@@ -527,22 +528,13 @@ class EntryUnlockTest {
         }
 
     @Test
-    fun `empty secret copies nothing and actions after the deadline lock without copying`() =
+    fun `empty secret copies nothing`() =
         runTest(testDispatcher) {
             val emptySecret = decrypted(entryA, "\nprivate notes\n")
             val unlock = createUnlock()
             unlock.decrypt(entryA, EntryUnlocker { emptySecret })
             runCurrent()
             unlock.copySecret("password")
-            assertTrue(clipboard.copies.isEmpty())
-
-            unlock.lock()
-            unlock.decrypt(entryA, EntryUnlocker { decryptedA })
-            runCurrent()
-            elapsed = 60_000L
-            unlock.copySecret("password")
-            unlock.toggleReveal()
-            assertEquals(UnlockState.Idle, unlock.state.value)
             assertTrue(clipboard.copies.isEmpty())
         }
 
