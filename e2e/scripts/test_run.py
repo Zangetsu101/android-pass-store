@@ -36,7 +36,7 @@ if sys.argv[-1].endswith('enroll_fingerprint.yaml'):
 
 
 class RunScriptTest(unittest.TestCase):
-    def run_script(self, args, device_state='enrolled', scenarios=None):
+    def run_script(self, args, device_state='enrolled', scenarios=None, extra_env=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             workspace = root / 'workspace'
@@ -71,6 +71,7 @@ class RunScriptTest(unittest.TestCase):
                 ANDROID_SERIAL='emulator-test',
                 FAKE_DEVICE=directory,
                 FAKE_DEVICE_STATE=device_state,
+                **(extra_env or {}),
             )
             result = subprocess.run(
                 ['bash', str(scripts / 'run.sh'), *args],
@@ -94,6 +95,16 @@ class RunScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][-1], 'e2e/scenarios/otp.yaml')
+
+    def test_no_reinstall_driver_env_var_skips_reinstall(self):
+        result, calls = self.run_script(
+            ['otp'],
+            device_state='enrolled',
+            extra_env={'MAESTRO_NO_REINSTALL_DRIVER': '1'},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('--no-reinstall-driver', calls[0])
 
     def test_unknown_scenario_fails(self):
         result, calls = self.run_script(['does_not_exist'])

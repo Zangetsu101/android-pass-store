@@ -10,8 +10,8 @@ app=com.zangetsu101.pass
 open_for=0
 until [[ -e "$stop_file" ]]; do
   sleep 1
-  if adb shell dumpsys window | grep -q "mCurrentFocus=.*BiometricPrompt" &&
-    adb shell dumpsys fingerprint | grep -q "Current operation: .*AuthenticationClient.*owner=$app"; then
+  if adb shell dumpsys fingerprint | grep -q "Current operation: .*AuthenticationClient.*owner=$app" &&
+    adb shell dumpsys window | grep -q "mCurrentFocus=.*BiometricPrompt"; then
     open_for=$((open_for + 1))
   else
     open_for=0

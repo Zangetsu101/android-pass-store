@@ -66,7 +66,7 @@ mkdir -p build/e2e
 rm -f build/e2e/.driver-installed
 bash e2e/scripts/prepare-device.sh
 maestro_args=()
-if [[ -e build/e2e/.driver-installed ]]; then
+if [[ -e build/e2e/.driver-installed || "${MAESTRO_NO_REINSTALL_DRIVER:-0}" == 1 ]]; then
   maestro_args+=(--no-reinstall-driver)
 fi
 stop_file=build/e2e/biometric-helper.stop
