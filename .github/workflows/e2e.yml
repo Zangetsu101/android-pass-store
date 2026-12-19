@@ -162,6 +162,8 @@ jobs:
           emulator-options: ${{ env.EMU_BASE_OPTIONS }}
           script: |
             adb shell settings put global hide_error_dialogs 1
+            adb shell am force-stop com.android.launcher3 || true
+            adb shell input keyevent 4 || true
             adb shell wm dismiss-keyguard || true
             bash e2e/scripts/prepare-device.sh
 

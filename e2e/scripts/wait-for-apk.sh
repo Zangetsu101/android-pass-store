@@ -9,7 +9,7 @@ set -euo pipefail
 : "${WAIT_TIMEOUT_SECONDS:=600}"
 : "${POLL_INTERVAL_SECONDS:=3}"
 
-deadline=$((SECONDS + WAIT_TIMEOUT_SECONDS))
+deadline=$(( $(date +%s) + WAIT_TIMEOUT_SECONDS ))
 mkdir -p "$APK_OUTPUT_DIR"
 
 while true; do
@@ -41,7 +41,7 @@ while true; do
     exit 1
   fi
 
-  if (( SECONDS >= deadline )); then
+  if (( $(date +%s) >= deadline )); then
     echo "Timed out after ${WAIT_TIMEOUT_SECONDS}s waiting for artifact $APK_ARTIFACT_NAME." >&2
     exit 1
   fi

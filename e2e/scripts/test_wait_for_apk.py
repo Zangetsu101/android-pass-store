@@ -71,23 +71,38 @@ else:
 '''
 
 
+FAKE_DATE = r'''#!/usr/bin/env python3
+import os, pathlib
+clock = pathlib.Path(os.environ['FAKE_STATE']) / 'clock'
+print(int(clock.read_text()) if clock.exists() else 1000)
+'''
+
+FAKE_SLEEP = r'''#!/usr/bin/env python3
+import os, pathlib, sys
+clock = pathlib.Path(os.environ['FAKE_STATE']) / 'clock'
+now = int(clock.read_text()) if clock.exists() else 1000
+step = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+clock.write_text(str(now + step))
+'''
+
+
 class WaitForApkTest(unittest.TestCase):
     def run_wait(
         self,
         mode,
         timeout=5,
         poll_interval=0,
-        use_real_sleep=False,
         ready_on_poll=0,
         unset_vars=(),
         extra_env=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            stubs = [('gh', FAKE_GH)]
-            if not use_real_sleep:
-                stubs.append(('sleep', '#!/bin/sh\nexit 0\n'))
-            for name, source in stubs:
+            for name, source in [
+                ('gh', FAKE_GH),
+                ('date', FAKE_DATE),
+                ('sleep', FAKE_SLEEP),
+            ]:
                 path = root / name
                 path.write_text(source)
                 path.chmod(0o755)
@@ -181,13 +196,12 @@ class WaitForApkTest(unittest.TestCase):
                 self.assertIsNone(apk_bytes)
 
     def test_timeout_respects_configured_limits_across_boundaries(self):
-        for limit in (1, 2):
+        for limit in (2, 4):
             with self.subTest(limit=limit, case='below'):
                 result, apk_bytes = self.run_wait(
                     'never',
                     timeout=limit,
                     poll_interval=1,
-                    use_real_sleep=True,
                     ready_on_poll=limit,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -198,7 +212,6 @@ class WaitForApkTest(unittest.TestCase):
                     'never',
                     timeout=limit,
                     poll_interval=1,
-                    use_real_sleep=True,
                     ready_on_poll=limit + 1,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -209,7 +222,6 @@ class WaitForApkTest(unittest.TestCase):
                     'never',
                     timeout=limit,
                     poll_interval=1,
-                    use_real_sleep=True,
                     ready_on_poll=limit + 2,
                 )
                 self.assertEqual(result.returncode, 1)
