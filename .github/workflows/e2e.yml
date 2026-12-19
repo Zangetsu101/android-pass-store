@@ -161,6 +161,7 @@ jobs:
           disable-animations: true
           emulator-options: ${{ env.EMU_BASE_OPTIONS }}
           script: |
+            adb shell settings put global hide_error_dialogs 1
             adb shell wm dismiss-keyguard || true
             bash e2e/scripts/prepare-device.sh
 
