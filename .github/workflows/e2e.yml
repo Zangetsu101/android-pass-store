@@ -88,7 +88,18 @@ jobs:
     name: Prepare AVD snapshot cache
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      scenarios: ${{ steps.discover.outputs.scenarios }}
     steps:
+      - name: Discover E2E scenarios
+        id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scenarios=$(gh api "repos/$GITHUB_REPOSITORY/contents/e2e/scenarios?ref=$GITHUB_SHA" \
+            --jq '[.[] | select(.name | endswith(".yaml")) | .name | sub("\\.yaml$"; "")] | sort | tojson')
+          echo "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
+
       - name: Check AVD cache
         id: avd-cache
         uses: actions/cache/restore@v6
@@ -159,14 +170,14 @@ jobs:
           key: ${{ env.AVD_CACHE_KEY }}
 
   maestro:
-    name: Maestro (API 36, shard ${{ matrix.shard }}/13)
+    name: Maestro (API 36, ${{ matrix.scenario }})
     needs: avd-cache
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        scenario: ${{ fromJSON(needs.avd-cache.outputs.scenarios) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -231,13 +242,13 @@ jobs:
           adb -s emulator-5554 shell locksettings verify --old 1234 || true
           bash e2e/scripts/wait-for-apk.sh
           bash e2e/scripts/install.sh
-          bash e2e/scripts/run.sh --shard "${{ matrix.shard }}/13"
+          bash e2e/scripts/run.sh "${{ matrix.scenario }}"
 
       - name: Upload Maestro results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: maestro-results-${{ github.sha }}-shard-${{ matrix.shard }}
+          name: maestro-results-${{ github.sha }}-${{ matrix.scenario }}
           path: build/e2e/
           if-no-files-found: ignore
           retention-days: 7

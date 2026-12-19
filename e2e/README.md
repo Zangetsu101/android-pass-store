@@ -151,15 +151,15 @@ These are public test keys: never grant them access to private stores.
 `.github/workflows/e2e.yml` runs on pull requests, on pushes to `main` (including merges), and on manual dispatch.
 Three job groups run in parallel from the start: `safeguards` (Python script checks),
 `build` (builds and uploads the debug APK once with incremental Gradle caching), and
-`avd-cache` (verifies the cached API 36 AVD snapshot via `lookup-only`, warming and
-saving it only on a cold cache) followed by thirteen `maestro` shards (one scenario per
-shard). Each shard restores the cached AVD snapshot with fingerprint already enrolled,
-boots it directly with KVM, downloads the APK via `e2e/scripts/wait-for-apk.sh`, installs
-it via `e2e/scripts/install.sh`, and runs `e2e/scripts/run.sh --shard <n>/13` with cached
-Maestro 2.12.1 and no release signing secrets.
+`avd-cache` (discovers `e2e/scenarios/*.yaml` for the matrix and verifies the cached
+API 36 AVD snapshot via `lookup-only`, warming and saving it only on a cold cache)
+followed by one parallel `maestro` job per scenario. Each job restores the cached AVD
+snapshot with fingerprint already enrolled, boots it directly with KVM, downloads the
+APK via `e2e/scripts/wait-for-apk.sh`, installs it via `e2e/scripts/install.sh`, and runs
+`e2e/scripts/run.sh <scenario>` with cached Maestro 2.12.1 and no release signing secrets.
 
-Local output is in `build/e2e/`. CI uploads each shard's directory as
-`maestro-results-<SHA>-shard-<N>` for seven days, including the JUnit report and Maestro
+Local output is in `build/e2e/`. CI uploads each scenario's directory as
+`maestro-results-<SHA>-<scenario>` for seven days, including the JUnit report and Maestro
 failure screenshots, hierarchy, and logs. Test assertions are not retried.
 
 ```bash
