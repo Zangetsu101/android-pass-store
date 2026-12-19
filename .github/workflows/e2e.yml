@@ -160,7 +160,18 @@ jobs:
           force-avd-creation: true
           disable-animations: true
           emulator-options: ${{ env.EMU_BASE_OPTIONS }}
-          script: bash e2e/scripts/prepare-device.sh
+          script: |
+            adb shell wm dismiss-keyguard || true
+            bash e2e/scripts/prepare-device.sh
+
+      - name: Upload AVD warm debug artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: avd-warm-debug-${{ github.sha }}
+          path: build/e2e/
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Save AVD + system image cache
         if: steps.avd-cache.outputs.cache-hit != 'true'

@@ -5,7 +5,7 @@ appId: com.android.settings
     optional: true
 - extendedWaitUntil:
     visible: "Enter your PIN|Re-enter your PIN|Confirm your PIN"
-    timeout: 10000
+    timeout: 20000
 - inputText: "1234"
 - pressKey: Enter
 # The emulator renders in software, so the intro screen can stay blank for some seconds.
