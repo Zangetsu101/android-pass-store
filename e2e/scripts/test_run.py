@@ -71,8 +71,10 @@ class RunScriptTest(unittest.TestCase):
                 ANDROID_SERIAL='emulator-test',
                 FAKE_DEVICE=directory,
                 FAKE_DEVICE_STATE=device_state,
-                **(extra_env or {}),
             )
+            env.pop('MAESTRO_NO_REINSTALL_DRIVER', None)
+            if extra_env:
+                env.update(extra_env)
             result = subprocess.run(
                 ['bash', str(scripts / 'run.sh'), *args],
                 env=env,
@@ -105,6 +107,16 @@ class RunScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 1)
         self.assertIn('--no-reinstall-driver', calls[0])
+
+    def test_no_reinstall_driver_env_var_zero_still_allows_reinstall(self):
+        result, calls = self.run_script(
+            ['otp'],
+            device_state='enrolled',
+            extra_env={'MAESTRO_NO_REINSTALL_DRIVER': '0'},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn('--no-reinstall-driver', calls[0])
 
     def test_unknown_scenario_fails(self):
         result, calls = self.run_script(['does_not_exist'])
