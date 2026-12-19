@@ -1,11 +1,7 @@
 appId: com.zangetsu101.pass
 ---
 # The GPG auth subkey is read-only on the shared fixture repo.
-- runFlow:
-    file: ../shared/seed_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 - extendedWaitUntil:
     visible: "synced · .*"
     timeout: 10000

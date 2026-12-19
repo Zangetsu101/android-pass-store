@@ -4,7 +4,7 @@ appId: com.zangetsu101.pass
     clearState: true
     permissions:
       all: allow
-- openLink: "pass-e2e://seed?key=${KEY_FILE}&useGpgAuth=${USE_GPG_AUTH}"
+- openLink: "pass-e2e://seed"
 - extendedWaitUntil:
     visible:
       text: "alex\\.dev"

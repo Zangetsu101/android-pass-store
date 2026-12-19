@@ -55,6 +55,8 @@ elif '/jobs?per_page=' in endpoint:
     polls = int((root / 'polls').read_text()) if (root / 'polls').exists() else 1
     if mode == 'build-failed':
         print(json.dumps({'jobs': [{'name': 'Build debug APK', 'status': 'completed', 'conclusion': 'failure'}]}))
+    elif mode == 'custom-build-failed':
+        print(json.dumps({'jobs': [{'name': 'Custom APK build', 'status': 'completed', 'conclusion': 'failure'}]}))
     elif mode == 'build-succeeded-before-artifact':
         print(json.dumps({'jobs': [{'name': 'Build debug APK', 'status': 'completed', 'conclusion': 'success'}]}))
     elif mode == 'unrelated-noise':
@@ -78,6 +80,7 @@ class WaitForApkTest(unittest.TestCase):
         use_real_sleep=False,
         ready_on_poll=0,
         unset_vars=(),
+        extra_env=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -102,6 +105,9 @@ class WaitForApkTest(unittest.TestCase):
                 WAIT_TIMEOUT_SECONDS=str(timeout),
                 POLL_INTERVAL_SECONDS=str(poll_interval),
             )
+            env.pop('BUILD_JOB_NAME', None)
+            if extra_env:
+                env.update(extra_env)
             for key in unset_vars:
                 env.pop(key, None)
             result = subprocess.run(
@@ -123,6 +129,15 @@ class WaitForApkTest(unittest.TestCase):
         result, apk_bytes = self.run_wait('build-failed')
         self.assertEqual(result.returncode, 1)
         self.assertIn('Build job', result.stderr)
+        self.assertIsNone(apk_bytes)
+
+    def test_respects_custom_build_job_name(self):
+        result, apk_bytes = self.run_wait(
+            'custom-build-failed',
+            extra_env={'BUILD_JOB_NAME': 'Custom APK build'},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Build job 'Custom APK build' failed", result.stderr)
         self.assertIsNone(apk_bytes)
 
     def test_retries_when_artifact_zip_is_not_finalized_yet(self):

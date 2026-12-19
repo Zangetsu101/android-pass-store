@@ -1,11 +1,7 @@
 appId: com.zangetsu101.pass
 ---
 # Needs scripts/run.sh: its fingerprint helper accepts the biometric prompts.
-- runFlow:
-    file: ../shared/seed_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 - launchApp:
     stopApp: false
 

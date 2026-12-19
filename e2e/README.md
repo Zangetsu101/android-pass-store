@@ -133,7 +133,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 
 Every scenario starts with a freshly reset store; suite order does not matter. Add future
 scenarios to `scenarios/` and call `shared/seed_store.yaml` (or `shared/setup_store.yaml`
-for onboarding coverage) with `KEY_FILE` and `USE_GPG_AUTH`. Tests must not rely on another
+with `KEY_FILE` and `USE_GPG_AUTH` for onboarding coverage). Tests must not rely on another
 scenario's session or navigation state.
 
 Both SSH paths work in debug builds: the device SSH key uses a fixed seed, and the

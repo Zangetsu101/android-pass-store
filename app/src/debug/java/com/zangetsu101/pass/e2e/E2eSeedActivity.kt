@@ -22,7 +22,7 @@ import javax.inject.Inject
 import javax.inject.Named
 
 private const val TAG = "E2eSeedActivity"
-private const val DEFAULT_KEY_FILE = "test-key-auth.asc"
+private const val FIXTURE_KEY_FILE = "test-key-auth.asc"
 private const val FIXTURE_PASSPHRASE = "testpass"
 private const val FIXTURE_REMOTE_URL = "git@github.com:Zangetsu101/pass-test-store.git"
 
@@ -44,13 +44,10 @@ class E2eSeedActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uri = intent?.data
-        val keyFile = uri?.getQueryParameter("key")?.takeIf { it.isNotBlank() } ?: DEFAULT_KEY_FILE
-        val useGpgAuth = uri?.getQueryParameter("useGpgAuth")?.toBooleanStrictOrNull() ?: true
 
         lifecycleScope.launch {
             try {
-                seedStore(keyFile, useGpgAuth)
+                seedStore()
                 val mainIntent =
                     Intent(this@E2eSeedActivity, MainActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -66,29 +63,21 @@ class E2eSeedActivity : FragmentActivity() {
         }
     }
 
-    private suspend fun seedStore(
-        keyFile: String,
-        useGpgAuth: Boolean,
-    ) = withContext(ioDispatcher) {
-        val armoredKey = assets.open("e2e/$keyFile").bufferedReader().use { it.readText() }
-        gpgKeyStore.storeImportedGpgKey(armoredKey)
-        appPreferences.setGpgImported(true)
+    private suspend fun seedStore() =
+        withContext(ioDispatcher) {
+            val armoredKey = assets.open("e2e/$FIXTURE_KEY_FILE").bufferedReader().use { it.readText() }
+            gpgKeyStore.storeImportedGpgKey(armoredKey)
+            appPreferences.setGpgImported(true)
 
-        if (useGpgAuth) {
-            val authSubkey = requireNotNull(gpgKeyStore.findAuthSubkey()) { "No auth subkey in $keyFile" }
+            val authSubkey = requireNotNull(gpgKeyStore.findAuthSubkey()) { "No auth subkey in $FIXTURE_KEY_FILE" }
             val seed = gpgKeyStore.extractAuthSubkeySeed(FIXTURE_PASSPHRASE, authSubkey.keyId)
             val pubKey = sshKeyStore.importEd25519Seed(seed)
             appPreferences.setSshPublicKey(pubKey)
             appPreferences.setSshKeySource("gpg_auth")
-        } else {
-            val pubKey = sshKeyStore.generateSshKey()
-            appPreferences.setSshPublicKey(pubKey)
-            appPreferences.setSshKeySource("device")
-        }
 
-        val repoDir = repository.directory()
-        deleteRepoFolder(repoDir)
-        gitSync.clone(FIXTURE_REMOTE_URL, repoDir.toPath(), sshKeyStore.getSshKey())
-        appPreferences.setRemoteUrl(FIXTURE_REMOTE_URL)
-    }
+            val repoDir = repository.directory()
+            deleteRepoFolder(repoDir)
+            gitSync.clone(FIXTURE_REMOTE_URL, repoDir.toPath(), sshKeyStore.getSshKey())
+            appPreferences.setRemoteUrl(FIXTURE_REMOTE_URL)
+        }
 }

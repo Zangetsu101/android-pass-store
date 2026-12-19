@@ -1,10 +1,6 @@
 appId: com.zangetsu101.pass
 ---
-- runFlow:
-    file: ../shared/seed_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 - tapOn: "add entry"
 - assertVisible: "new entry"
 - tapOn: "entry path"
