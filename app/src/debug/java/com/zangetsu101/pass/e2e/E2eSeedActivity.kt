@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.zangetsu101.pass.e2e
+
+import android.content.Intent
+import android.os.Bundle
+import android.util.Log
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import com.zangetsu101.pass.MainActivity
+import com.zangetsu101.pass.gitsync.GitSync
+import com.zangetsu101.pass.gitsync.RepositoryLocation
+import com.zangetsu101.pass.gitsync.deleteRepoFolder
+import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
+import com.zangetsu101.pass.keymanagement.ssh.SshKeyStore
+import com.zangetsu101.pass.preferences.AppPreferences
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Named
+
+private const val TAG = "E2eSeedActivity"
+private const val FIXTURE_KEY_FILE = "test-key-auth.asc"
+private const val FIXTURE_PASSPHRASE = "testpass"
+private const val FIXTURE_REMOTE_URL = "git@github.com:Zangetsu101/pass-test-store.git"
+
+@AndroidEntryPoint
+class E2eSeedActivity : FragmentActivity() {
+    @Inject lateinit var gpgKeyStore: GpgKeyStore
+
+    @Inject lateinit var sshKeyStore: SshKeyStore
+
+    @Inject lateinit var gitSync: GitSync
+
+    @Inject lateinit var repository: RepositoryLocation
+
+    @Inject lateinit var appPreferences: AppPreferences
+
+    @Inject
+    @Named("IoDispatcher")
+    lateinit var ioDispatcher: CoroutineDispatcher
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        lifecycleScope.launch {
+            try {
+                seedStore()
+                val mainIntent =
+                    Intent(this@E2eSeedActivity, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    }
+                startActivity(mainIntent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to seed E2E store", e)
+            } finally {
+                finish()
+            }
+        }
+    }
+
+    private suspend fun seedStore() =
+        withContext(ioDispatcher) {
+            val armoredKey = assets.open("e2e/$FIXTURE_KEY_FILE").bufferedReader().use { it.readText() }
+            gpgKeyStore.storeImportedGpgKey(armoredKey)
+            appPreferences.setGpgImported(true)
+
+            val authSubkey = requireNotNull(gpgKeyStore.findAuthSubkey()) { "No auth subkey in $FIXTURE_KEY_FILE" }
+            val seed = gpgKeyStore.extractAuthSubkeySeed(FIXTURE_PASSPHRASE, authSubkey.keyId)
+            val pubKey = sshKeyStore.importEd25519Seed(seed)
+            appPreferences.setSshPublicKey(pubKey)
+            appPreferences.setSshKeySource("gpg_auth")
+
+            val repoDir = repository.directory()
+            deleteRepoFolder(repoDir)
+            gitSync.clone(FIXTURE_REMOTE_URL, repoDir.toPath(), sshKeyStore.getSshKey())
+            appPreferences.setRemoteUrl(FIXTURE_REMOTE_URL)
+        }
+}

@@ -1,36 +1,13 @@
 appId: com.zangetsu101.pass
 ---
 # The GPG auth key can clone the fixture store. It cannot push to it.
-- runFlow:
-    file: ../shared/setup_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 - assertVisible: "flat view"
 - takeScreenshot: "26-home-tree"
 - tapOn: "add entry"
 - assertVisible: "new entry"
 - takeScreenshot: "26-new-entry"
 - tapOn: "entry path"
-- inputText: "dev/git"
-- hideKeyboard
-- assertVisible: "folder"
-- takeScreenshot: "26-folder-suggestions"
-- tapOn: "entry path"
-- eraseText: 8
-- inputText: "alex"
-- hideKeyboard
-- assertVisible: "exists"
-- assertVisible: ".*more · keep typing"
-- takeScreenshot: "26-entry-suggestions"
-- tapOn: "entry path"
-- eraseText: 5
-- inputText: "email//gmail"
-- hideKeyboard
-- assertVisible: "path has an empty segment"
-- takeScreenshot: "26-path-error"
-- tapOn: "entry path"
-- eraseText: 13
 - inputText: "new/example.com/new-login-26"
 - tapOn: "edit password"
 - inputText: "test-password-26"

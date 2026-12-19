@@ -1,0 +1,25 @@
+appId: com.zangetsu101.pass
+---
+- runFlow: ../shared/seed_store.yaml
+- tapOn: "add entry"
+- assertVisible: "new entry"
+- tapOn: "entry path"
+- inputText: "dev/git"
+- hideKeyboard
+- assertVisible: "dev/github\\.com/"
+- assertVisible: "folder"
+- takeScreenshot: "26-folder-suggestions"
+- tapOn: "entry path"
+- eraseText: 8
+- inputText: "alex"
+- hideKeyboard
+- assertVisible: "dev/github\\.com/alex\\.dev"
+- assertVisible: "exists"
+- assertVisible: ".*more · keep typing"
+- takeScreenshot: "26-entry-suggestions"
+- tapOn: "entry path"
+- eraseText: 5
+- inputText: "email//gmail"
+- hideKeyboard
+- assertVisible: "path has an empty segment"
+- takeScreenshot: "26-path-error"

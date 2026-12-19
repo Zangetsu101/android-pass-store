@@ -1,11 +1,7 @@
 appId: com.zangetsu101.pass
 ---
 # The GPG auth key can clone the fixture store. It cannot push to it.
-- runFlow:
-    file: ../shared/setup_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 
 # A link that pass cannot read shows the name from the link and never the secret.
 - openLink: "otpauth://hotp/Example%20Corp:e2e-otp?secret=JBSWY3DPEHPK3PXP&counter=0"
@@ -44,9 +40,6 @@ appId: com.zangetsu101.pass
 - tapOn: "enter passphrase"
 - inputText: "testpass"
 - pressKey: Enter
-- tapOn:
-    text: "Allow"
-    optional: true
 - extendedWaitUntil:
     visible: "\\+ 1 otp line"
     timeout: 60000

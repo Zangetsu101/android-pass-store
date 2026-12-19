@@ -57,7 +57,7 @@ and a TOTP secret with a typo. The test store README describes them.
 ## Run locally or in CI
 
 Use a dedicated test emulator. Each scenario clears the Pass Store app data.
-The API 36 Google APIs image with the Pixel 6 profile is the CI baseline.
+The API 36 AOSP (`default`) image with the Pixel 6 profile is the CI baseline.
 Install Maestro 2.12.1 and have `adb`, `curl`, and `jq` on PATH.
 Maestro is found on PATH, then at `~/.maestro/bin/maestro`; `MAESTRO_BIN`
 can override its location. Set `ANDROID_SERIAL` when several devices are connected.
@@ -73,6 +73,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 ./gradlew e2e -Pflow=otp
 ./gradlew e2e -Pflow=edit_login
 ./gradlew e2e -Pflow=new_login
+./gradlew e2e -Pflow=new_login_path
 ./gradlew e2e -Pflow=generate_login
 ./gradlew e2e -Pflow=note_fields
 ./gradlew e2e -Pflow=new_card
@@ -102,8 +103,15 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
   touch the fingerprint sensor. When the app's biometric prompt stays open for 5 seconds,
   it touches the emulator sensor. The delay lets `entry_tap` assert the prompt first.
   Its log is `build/e2e/biometric-helper.log`.
+- `scripts/wait-for-apk.sh` polls the current GitHub Actions run for the debug APK
+  artifact uploaded by the parallel `build` job, fails fast if `build` fails, and
+  extracts `app-debug.apk`.
 - `shared/setup_store.yaml` resets the app, imports the chosen GPG key, clones the
-  test store, and waits for `alex.dev`. Scenarios call it explicitly.
+  test store, and waits for `alex.dev` through the onboarding UI.
+- `shared/seed_store.yaml` resets the app, auto-grants runtime permissions, and launches
+  the debug-only `E2eSeedActivity` (`pass-e2e://seed`) to import the fixture key,
+  configure SSH, and clone the test store in-process. Non-onboarding scenarios use it
+  so only `onboarding`, `onboarding_gpg_auth`, and `entry_tap` drive the onboarding UI.
 - `scenarios/` contains only independently runnable tests. Helpers are outside this
   directory so Maestro cannot accidentally discover and run them as scenarios.
 
@@ -115,6 +123,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `otp` | OTP card for the four OTP entries: code, copy, caption, no password card, errors |
 | `edit_login` | Edit a decrypted login, verify the saved value, and capture synced, rejected push, and sync recovery states |
 | `new_login` | Add a login in a new folder and verify that Home selects it |
+| `new_login_path` | Check folder suggestions, existing-entry suggestions, and empty-segment path validation on the new-entry form |
 | `generate_login` | Open the form with a generated password, choose length 32, check the state of the chips, save, and verify that Home selects the entry |
 | `note_fields` | Add `username:` and `pin:` lines with the chips, check the state of the `copy after saving` toggle, then open the entry, check its `details` rows and the blurred `pin`, and copy the username |
 | `new_card` | Add a card outside `cards/`, fix the path with `add cards/`, add `cvv:` and `expiry:` lines, then open the entry and check the card view |
@@ -122,9 +131,10 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `add_otp` | Open an `hotp` link and check its error. Open a second link that matches `alex.dev`, rotate the device, and check that the form keeps that link. Add its otp after the passphrase and a decrypt. Then save a third link as a new OTP-only Entry. Replace the OTP Line of `alex.dev` through the confirmation dialog, after one cancel. Check entry detail after each save |
 | `session_force_stop` | Start a session and decrypt `alex.dev`. Force-stop the app, open it again, and check that the entry decrypts with no new session |
 
-Every scenario starts with fresh onboarding; suite order does not matter. Add future
-scenarios to `scenarios/` and call `shared/setup_store.yaml` with `KEY_FILE` and
-`USE_GPG_AUTH`. Tests must not rely on another scenario's session or navigation state.
+Every scenario starts with a freshly reset store; suite order does not matter. Add future
+scenarios to `scenarios/` and call `shared/seed_store.yaml` (or `shared/setup_store.yaml`
+with `KEY_FILE` and `USE_GPG_AUTH` for onboarding coverage). Tests must not rely on another
+scenario's session or navigation state.
 
 Both SSH paths work in debug builds: the device SSH key uses a fixed seed, and the
 GPG auth key comes from the public fixture. The `edit_login`, `new_login`,
@@ -139,13 +149,17 @@ These are public test keys: never grant them access to private stores.
 ## GitHub Actions
 
 `.github/workflows/e2e.yml` runs on pull requests, on pushes to `main` (including merges), and on manual dispatch.
-A `build` job runs the script safeguard checks and builds the debug APK once, then uploads it
-to five parallel `maestro` shard jobs. Each shard boots an API 36 emulator with KVM, installs
-the APK directly via `e2e/scripts/install.sh`, and runs `e2e/scripts/run.sh --shard <n>/5`
-with pinned Maestro 2.12.1 and no release signing secrets.
+Three job groups run in parallel from the start: `safeguards` (Python script checks),
+`build` (builds and uploads the debug APK once with incremental Gradle caching), and
+`avd-cache` (discovers `e2e/scenarios/*.yaml` for the matrix and verifies the cached
+API 36 AVD snapshot via `lookup-only`, warming and saving it only on a cold cache)
+followed by one parallel `maestro` job per scenario. Each job restores the cached AVD
+snapshot with fingerprint already enrolled, boots it directly with KVM, downloads the
+APK via `e2e/scripts/wait-for-apk.sh`, installs it via `e2e/scripts/install.sh`, and runs
+`e2e/scripts/run.sh <scenario>` with cached Maestro 2.12.1 and no release signing secrets.
 
-Local output is in `build/e2e/`. CI uploads each shard's directory as
-`maestro-results-<SHA>-shard-<N>` for seven days, including the JUnit report and Maestro
+Local output is in `build/e2e/`. CI uploads each scenario's directory as
+`maestro-results-<SHA>-<scenario>` for seven days, including the JUnit report and Maestro
 failure screenshots, hierarchy, and logs. Test assertions are not retried.
 
 ```bash
@@ -158,4 +172,5 @@ Runner checks for credential preservation, fixture pushes, and scenario sharding
 python3 e2e/scripts/test_prepare_device.py
 python3 e2e/scripts/test_install.py
 python3 e2e/scripts/test_run.py
+python3 e2e/scripts/test_wait_for_apk.py
 ```

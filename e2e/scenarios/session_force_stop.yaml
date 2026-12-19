@@ -2,17 +2,10 @@ appId: com.zangetsu101.pass
 ---
 # Android 15 sends BOOT_COMPLETED when the user opens the app after a force stop.
 # The app must keep a valid session and must not crash.
-- runFlow:
-    file: ../shared/setup_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 - launchApp:
     stopApp: false
 - tapOn: "alex\\.dev"
-- tapOn:
-    text: "Allow"
-    optional: true
 - extendedWaitUntil:
     visible:
       text: "start session"

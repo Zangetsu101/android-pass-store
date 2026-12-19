@@ -1,0 +1,11 @@
+appId: com.zangetsu101.pass
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- openLink: "pass-e2e://seed"
+- extendedWaitUntil:
+    visible:
+      text: "alex\\.dev"
+    timeout: 60000

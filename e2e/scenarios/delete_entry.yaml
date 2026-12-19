@@ -1,14 +1,7 @@
 appId: com.zangetsu101.pass
 ---
-- runFlow:
-    file: ../shared/setup_store.yaml
-    env:
-      KEY_FILE: test-key-auth.asc
-      USE_GPG_AUTH: "true"
+- runFlow: ../shared/seed_store.yaml
 - tapOn: "alex\\.dev"
-- tapOn:
-    text: "Allow"
-    optional: true
 - extendedWaitUntil:
     visible: "start session"
     timeout: 5000
