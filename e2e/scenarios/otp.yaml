@@ -2,7 +2,7 @@ appId: com.zangetsu101.pass
 ---
 # Needs scripts/run.sh: its fingerprint helper accepts the biometric prompts.
 - runFlow:
-    file: ../shared/setup_store.yaml
+    file: ../shared/seed_store.yaml
     env:
       KEY_FILE: test-key-auth.asc
       USE_GPG_AUTH: "true"
@@ -19,9 +19,6 @@ appId: com.zangetsu101.pass
 - tapOn:
     text: "alex\\.morgan"
     below: "work/aws\\.amazon\\.com/"
-- tapOn:
-    text: "Allow"
-    optional: true
 - extendedWaitUntil:
     visible: "start session"
     timeout: 5000

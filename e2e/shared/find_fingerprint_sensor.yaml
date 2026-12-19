@@ -1,5 +1,8 @@
 appId: com.android.settings
 ---
+- tapOn:
+    text: "Wait"
+    optional: true
 - extendedWaitUntil:
     visible: "Enter your PIN|Re-enter your PIN|Confirm your PIN"
     timeout: 10000

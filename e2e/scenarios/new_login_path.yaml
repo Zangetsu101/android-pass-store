@@ -1,0 +1,27 @@
+appId: com.zangetsu101.pass
+---
+- runFlow:
+    file: ../shared/seed_store.yaml
+    env:
+      KEY_FILE: test-key-auth.asc
+      USE_GPG_AUTH: "true"
+- tapOn: "add entry"
+- assertVisible: "new entry"
+- tapOn: "entry path"
+- inputText: "dev/git"
+- hideKeyboard
+- assertVisible: "folder"
+- takeScreenshot: "26-folder-suggestions"
+- tapOn: "entry path"
+- eraseText: 8
+- inputText: "alex"
+- hideKeyboard
+- assertVisible: "exists"
+- assertVisible: ".*more · keep typing"
+- takeScreenshot: "26-entry-suggestions"
+- tapOn: "entry path"
+- eraseText: 5
+- inputText: "email//gmail"
+- hideKeyboard
+- assertVisible: "path has an empty segment"
+- takeScreenshot: "26-path-error"

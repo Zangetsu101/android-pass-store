@@ -2,7 +2,7 @@ appId: com.zangetsu101.pass
 ---
 # The GPG auth key can clone the fixture store. It cannot push to it.
 - runFlow:
-    file: ../shared/setup_store.yaml
+    file: ../shared/seed_store.yaml
     env:
       KEY_FILE: test-key-auth.asc
       USE_GPG_AUTH: "true"
@@ -38,10 +38,10 @@ appId: com.zangetsu101.pass
       containsDescendants:
         - text: "visa-29"
     timeout: 30000
+- extendedWaitUntil:
+    visible: ".*the remote rejected the push.*"
+    timeout: 30000
 - tapOn: "visa-29"
-- tapOn:
-    text: "Allow"
-    optional: true
 - extendedWaitUntil:
     visible: "start session"
     timeout: 5000
