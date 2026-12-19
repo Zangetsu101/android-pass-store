@@ -14,6 +14,16 @@ concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  MAESTRO_CLI_NO_ANALYTICS: "1"
+  MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true"
+  AVD_CACHE_KEY: avd-sysimg-api36-default-x86_64-pixel6-3g-fp-v2
+  AVD_CACHE_PATHS: |
+    ~/.android/avd
+    /usr/local/lib/android/sdk/system-images/android-36/default/x86_64
+    /usr/local/lib/android/sdk/emulator
+  EMU_BASE_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+
 jobs:
   safeguards:
     name: Check e2e script safeguards
@@ -74,29 +84,89 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  avd-cache:
+    name: Prepare AVD snapshot cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check AVD cache
+        id: avd-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.AVD_CACHE_PATHS }}
+          key: ${{ env.AVD_CACHE_KEY }}
+          lookup-only: true
+
+      - name: Check out repository
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache Maestro 2.12.1
+        id: maestro-cache
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.maestro
+          key: maestro-cli-2.12.1
+
+      - name: Install Maestro 2.12.1
+        if: steps.avd-cache.outputs.cache-hit != 'true' && steps.maestro-cache.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --location --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.12.1/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
+          echo "54dbb0716425626604973cbb374c585ca30272375d9ce15177a1152765ddd9d7  $RUNNER_TEMP/maestro.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$HOME/.maestro"
+
+      - name: Add Maestro and Android platform-tools to PATH
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        run: |
+          echo "$HOME/.maestro/maestro/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Warm AVD snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 3072M
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: ${{ env.EMU_BASE_OPTIONS }}
+          script: bash e2e/scripts/prepare-device.sh
+
+      - name: Save AVD + system image cache
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.AVD_CACHE_PATHS }}
+          key: ${{ env.AVD_CACHE_KEY }}
+
   maestro:
     name: Maestro (API 36, shard ${{ matrix.shard }}/13)
+    needs: avd-cache
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-    env:
-      MAESTRO_CLI_NO_ANALYTICS: "1"
-      MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: "true"
-      AVD_CACHE_KEY: avd-sysimg-api36-default-x86_64-pixel6-3g-fp-v2
-      AVD_CACHE_PATHS: |
-        ~/.android/avd
-        /usr/local/lib/android/sdk/system-images/android-36/default/x86_64
-        /usr/local/lib/android/sdk/emulator
-      EMU_API_LEVEL: "36"
-      EMU_TARGET: default
-      EMU_ARCH: x86_64
-      EMU_PROFILE: pixel_6
-      EMU_CORES: "4"
-      EMU_RAM_SIZE: 3072M
-      EMU_BASE_OPTIONS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -133,36 +203,12 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Restore AVD + system image cache
-        id: avd-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.AVD_CACHE_PATHS }}
           key: ${{ env.AVD_CACHE_KEY }}
 
-      - name: Warm AVD snapshot cache (cold cache only)
-        if: steps.avd-cache.outputs.cache-hit != 'true' && matrix.shard == 1
-        uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          api-level: ${{ env.EMU_API_LEVEL }}
-          target: ${{ env.EMU_TARGET }}
-          arch: ${{ env.EMU_ARCH }}
-          profile: ${{ env.EMU_PROFILE }}
-          cores: ${{ env.EMU_CORES }}
-          ram-size: ${{ env.EMU_RAM_SIZE }}
-          force-avd-creation: true
-          disable-animations: true
-          emulator-options: ${{ env.EMU_BASE_OPTIONS }}
-          script: bash e2e/scripts/prepare-device.sh
-
-      - name: Save AVD + system image cache
-        if: steps.avd-cache.outputs.cache-hit != 'true' && matrix.shard == 1
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.AVD_CACHE_PATHS }}
-          key: ${{ env.AVD_CACHE_KEY }}
-
-      - name: Run Maestro flows (cached snapshot)
-        if: steps.avd-cache.outputs.cache-hit == 'true' || matrix.shard == 1
+      - name: Run Maestro flows
         env:
           GH_TOKEN: ${{ github.token }}
           APK_ARTIFACT_NAME: e2e-debug-apk-${{ github.sha }}
@@ -186,27 +232,6 @@ jobs:
           bash e2e/scripts/wait-for-apk.sh
           bash e2e/scripts/install.sh
           bash e2e/scripts/run.sh --shard "${{ matrix.shard }}/13"
-
-      - name: Run Maestro flows (cold cache fallback)
-        if: steps.avd-cache.outputs.cache-hit != 'true' && matrix.shard != 1
-        uses: reactivecircus/android-emulator-runner@v2.38.0
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APK_ARTIFACT_NAME: e2e-debug-apk-${{ github.sha }}
-        with:
-          api-level: ${{ env.EMU_API_LEVEL }}
-          target: ${{ env.EMU_TARGET }}
-          arch: ${{ env.EMU_ARCH }}
-          profile: ${{ env.EMU_PROFILE }}
-          cores: ${{ env.EMU_CORES }}
-          ram-size: ${{ env.EMU_RAM_SIZE }}
-          force-avd-creation: false
-          disable-animations: true
-          emulator-options: ${{ env.EMU_BASE_OPTIONS }} -no-snapshot-save
-          script: |
-            bash e2e/scripts/wait-for-apk.sh
-            bash e2e/scripts/install.sh
-            bash e2e/scripts/run.sh --shard "${{ matrix.shard }}/13"
 
       - name: Upload Maestro results
         if: always()
