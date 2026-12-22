@@ -32,6 +32,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -126,7 +129,8 @@ internal class EntryDetailViewModel
 
         init {
             viewModelScope.launch {
-                gitSync.lastCommitForFile(entry.path).let { info ->
+                gitSync.syncState.map { it.status.localCommit }.distinctUntilChanged().collectLatest {
+                    val info = gitSync.lastCommitForFile(entry.path)
                     val gitStatus = if (info != null) GitStatus.Tracked(info) else GitStatus.Untracked
                     localState.update { it.copy(gitStatus = gitStatus) }
                 }

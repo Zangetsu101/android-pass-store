@@ -17,6 +17,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.apache.sshd.server.SshServer
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
@@ -172,7 +176,7 @@ class GitSyncImplTest {
             val commit = edit("new ciphertext")
             assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
             clock.nowMs = SYNC_TIME.toEpochMilli()
-            gitSync.push()
+            gitSync.pushOrSync()
 
             assertEquals(emptyList<UnpushedCommit>(), gitSync.syncState.value.status.unpushed)
             assertEquals(SyncResult(emptyList(), emptyList(), pushedCommits = 1, SYNC_TIME), gitSync.syncState.value.outcome)
@@ -349,7 +353,7 @@ class GitSyncImplTest {
             setPushUrl(File(context.filesDir, "missing").toURI().toString())
             clock.nowMs = SYNC_TIME.toEpochMilli()
 
-            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+            val failure = runCatching { gitSync.pushOrSync() }.exceptionOrNull()
 
             assertEquals(SyncError.RemoteNotFound, failure)
             val state = gitSync.syncState.value
@@ -361,20 +365,41 @@ class GitSyncImplTest {
         }
 
     @Test
-    fun `a push fails and keeps the edit as an unpushed commit when the remote is ahead`() =
+    fun `a push syncs one time when the remote is ahead and then pushes the edit`() =
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
             edit("local edit")
             publishRemoteEdit("other.gpg")
-            val remoteHead = head(remote.directory)
             clock.nowMs = SYNC_TIME.toEpochMilli()
 
-            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+            gitSync.pushOrSync()
 
-            assertEquals(SyncError.RemoteAhead(GitCommand(GitOperation.PUSH, "origin")), failure)
-            assertEquals(SyncError.RemoteAhead(GitCommand(GitOperation.PUSH, "origin")), gitSync.syncState.value.error)
-            assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
-            assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
+            assertEquals("remote edit", File(repoDir, "other.gpg").readText())
+            assertEquals("local edit", Git.open(remote.directory).use { blob(it, ALICE) })
+            assertEquals(head(repoDir), head(remote.directory))
+            val state = gitSync.syncState.value
+            assertEquals(SyncResult(listOf("other.gpg"), emptyList(), pushedCommits = 1, SYNC_TIME), state.outcome)
+            assertEquals(null, state.error)
+            assertFalse(state.syncing)
+            assertTrue(state.status.isSynced)
+        }
+
+    @Test
+    fun `a push reports the conflict and keeps the edit when the remote changed the same entry`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
+            publishRemoteEdit(ALICE)
+            val remoteHead = head(remote.directory)
+
+            val failure = runCatching { gitSync.pushOrSync() }.exceptionOrNull()
+
+            assertEquals(ALICE_CONFLICT, failure)
+            val state = gitSync.syncState.value
+            assertEquals(ALICE_CONFLICT, state.error)
+            assertFalse(state.syncing)
+            assertEquals(EDIT_UNPUSHED, state.status.unpushed)
+            assertEquals("local edit", File(repoDir, ALICE).readText())
             assertEquals(remoteHead, head(remote.directory))
         }
 
@@ -383,16 +408,18 @@ class GitSyncImplTest {
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
             edit("local edit")
+            publishRemoteEdit("other.gpg")
             val remoteHead = head(remote.directory)
             clock.nowMs = SYNC_TIME.toEpochMilli()
 
-            val failure = withReadOnlyPushUrl { runCatching { gitSync.push() }.exceptionOrNull() }
+            val failure = withReadOnlyPushUrl { runCatching { gitSync.pushOrSync() }.exceptionOrNull() }
 
             assertEquals(SyncError.PushRejected, failure)
             assertEquals(SyncError.PushRejected, gitSync.syncState.value.error)
             assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
             assertEquals(CLONE_TIME, gitSync.syncStatus().lastSyncTime)
             assertEquals(remoteHead, head(remote.directory))
+            assertFalse(File(repoDir, "other.gpg").exists())
         }
 
     @Test
@@ -408,13 +435,17 @@ class GitSyncImplTest {
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
             edit("local edit")
+            publishRemoteEdit("other.gpg")
+            setPushUrl(File(context.filesDir, "missing").toURI().toString())
+            assertEquals(SyncError.RemoteNotFound, runCatching { gitSync.pushOrSync() }.exceptionOrNull())
             setPushUrl("ssh://127.0.0.1:1/store.git")
 
-            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+            val failure = runCatching { gitSync.pushOrSync() }.exceptionOrNull()
 
             assertEquals(SyncError.RemoteUnreachable, failure)
             assertEquals(SyncError.RemoteUnreachable, gitSync.syncState.value.error)
             assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+            assertFalse(File(repoDir, "other.gpg").exists())
         }
 
     @Test
@@ -424,27 +455,74 @@ class GitSyncImplTest {
             edit("local edit")
             setPushUrl("unsupported://127.0.0.1/store.git")
 
-            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+            val failure = runCatching { gitSync.pushOrSync() }.exceptionOrNull()
 
             assertEquals(PUSH_FAILED, failure)
             assertEquals(PUSH_FAILED, gitSync.syncState.value.error)
         }
 
     @Test
-    fun `a failed push replaces an earlier error that is not a conflict`() =
+    fun `a known conflict stays while a push syncs and goes away when the sync succeeds`() =
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
             edit("local edit")
-            setPushUrl(File(context.filesDir, "missing").toURI().toString())
-            assertEquals(SyncError.RemoteNotFound, runCatching { gitSync.sync() }.exceptionOrNull())
+            publishRemoteEdit(ALICE)
+            runCatching { gitSync.sync() }
+            val errors = mutableListOf<SyncError?>()
+            backgroundScope.launch(Dispatchers.Unconfined) { gitSync.syncState.collect { if (it.syncing) errors += it.error } }
+
+            runCatching { gitSync.pushOrSync() }
+
+            assertEquals(setOf(ALICE_CONFLICT), errors.toSet())
+
+            Git.open(remote.directory).use { git ->
+                val beforeRemoteEdit = git.repository.resolve("HEAD~1")
+                git.repository
+                    .updateRef("HEAD")
+                    .apply { setNewObjectId(beforeRemoteEdit) }
+                    .forceUpdate()
+            }
+            gitSync.sync()
+            assertEquals(null, gitSync.syncState.value.error)
+        }
+
+    @Test
+    fun `a push does not sync again when the remote is still ahead after one sync`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("local edit")
             val pushRemote = remote.fork()
             setPushUrl(pushRemote.uri)
             pushRemote.publish("other.gpg", "remote edit", "remote edit")
 
-            val failure = runCatching { gitSync.push() }.exceptionOrNull()
+            val syncing = mutableListOf<Boolean>()
+            backgroundScope.launch(Dispatchers.Unconfined) {
+                gitSync.syncState
+                    .map { it.syncing }
+                    .distinctUntilChanged()
+                    .collect { syncing += it }
+            }
+
+            val failure = runCatching { gitSync.pushOrSync() }.exceptionOrNull()
 
             assertEquals(SyncError.RemoteAhead(GitCommand(GitOperation.PUSH, "origin")), failure)
             assertEquals(SyncError.RemoteAhead(GitCommand(GitOperation.PUSH, "origin")), gitSync.syncState.value.error)
+            assertEquals(listOf(false, true, false), syncing)
+        }
+
+    @Test
+    fun `a new sync clears an earlier error that is not a conflict`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            setRemoteUrl("origin", File(context.filesDir, "missing").toURI().toString())
+            assertEquals(SyncError.RemoteNotFound, runCatching { gitSync.sync() }.exceptionOrNull())
+            setRemoteUrl("origin", remote.uri)
+            val errors = mutableListOf<SyncError?>()
+            backgroundScope.launch(Dispatchers.Unconfined) { gitSync.syncState.collect { if (it.syncing) errors += it.error } }
+
+            gitSync.sync()
+
+            assertEquals(setOf(null), errors.toSet())
         }
 
     @Test
@@ -699,7 +777,7 @@ class GitSyncImplTest {
             edit("local edit")
             clock.nowMs = SYNC_TIME.toEpochMilli()
 
-            gitSync.push()
+            gitSync.pushOrSync()
 
             assertEquals(SyncResult(emptyList(), emptyList(), pushedCommits = 2, SYNC_TIME), gitSync.syncState.value.outcome)
         }
@@ -898,7 +976,8 @@ class GitSyncImplTest {
             val snapshot = gitSync.syncState.value.status
             assertEquals(local.commitHash, snapshot.localCommit?.take(7))
             assertEquals(EDIT_UNPUSHED, snapshot.unpushed)
-            assertEquals(SyncError.RemoteAhead(GitCommand(GitOperation.PUSH, "origin")), runCatching { gitSync.push() }.exceptionOrNull())
+            setPushUrl("ssh://127.0.0.1:1/store.git")
+            assertEquals(SyncError.RemoteUnreachable, runCatching { gitSync.pushOrSync() }.exceptionOrNull())
             assertEquals(error, gitSync.syncState.value.error)
             assertEquals("local edit", File(repoDir, ALICE).readText())
             Git.open(repoDir).use { assertTrue(it.status().call().isClean) }
@@ -977,41 +1056,15 @@ class GitSyncImplTest {
     fun `a save waits until a running sync releases the repository`() =
         runTest {
             gitSync.clone(remote.uri, repoDir.toPath())
-            publishRemoteEdit("other.gpg")
-            val fetchChangedRef = CompletableDeferred<Unit>()
-            val releaseFetch = CountDownLatch(1)
-            val listener =
-                Repository.getGlobalListenerList().addRefsChangedListener(
-                    RefsChangedListener { event ->
-                        if (event.repository.directory == File(repoDir, ".git") && fetchChangedRef.complete(Unit)) {
-                            check(releaseFetch.await(10, TimeUnit.SECONDS))
-                        }
-                    },
-                )
-            val savePrepared = CompletableDeferred<Boolean>()
-            try {
-                val sync = async { gitSync.sync() }
-                fetchChangedRef.await()
-                assertTrue(gitSync.syncState.value.syncing)
-                val save =
-                    async {
-                        gitSync.commitEdit(ALICE, ALICE_EDIT_MESSAGE) { root, _ ->
-                            savePrepared.complete(File(root, "other.gpg").isFile)
-                            EncryptedEdit("local edit".toByteArray(), PersonIdent("Alice", "alice@example.com"))
-                        }
-                    }
-                testScheduler.runCurrent()
-                assertFalse(savePrepared.isCompleted)
-                releaseFetch.countDown()
-                sync.await()
-                assertFalse(gitSync.syncState.value.syncing)
-                save.await()
-                assertTrue(savePrepared.await())
-                assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
-            } finally {
-                releaseFetch.countDown()
-                listener.remove()
-            }
+            assertSaveWaitsFor { gitSync.sync() }
+        }
+
+    @Test
+    fun `a save waits until the sync that a push started releases the repository`() =
+        runTest {
+            gitSync.clone(remote.uri, repoDir.toPath())
+            edit("earlier local edit")
+            assertSaveWaitsFor { gitSync.pushOrSync() }
         }
 
     @Test
@@ -1073,7 +1126,7 @@ class GitSyncImplTest {
             }
             setRemoteUrl("origin", "ssh://127.0.0.1:1/store.git")
 
-            val failure = runCatching { sshGitSync.push() }.exceptionOrNull()
+            val failure = runCatching { sshGitSync.pushOrSync() }.exceptionOrNull()
 
             assertEquals(PUSH_FAILED, failure)
         }
@@ -1127,12 +1180,50 @@ class GitSyncImplTest {
         }
     }
 
+    private suspend fun TestScope.assertSaveWaitsFor(sync: suspend () -> Unit) {
+        publishRemoteEdit("other.gpg")
+        val fetchChangedRef = CompletableDeferred<Unit>()
+        val releaseFetch = CountDownLatch(1)
+        val listener =
+            Repository.getGlobalListenerList().addRefsChangedListener(
+                RefsChangedListener { event ->
+                    val isFetch = event.repository.directory == File(repoDir, ".git") && gitSync.syncState.value.syncing
+                    if (isFetch && fetchChangedRef.complete(Unit)) {
+                        check(releaseFetch.await(10, TimeUnit.SECONDS))
+                    }
+                },
+            )
+        val savePrepared = CompletableDeferred<Boolean>()
+        try {
+            val syncing = async { sync() }
+            fetchChangedRef.await()
+            val save =
+                async {
+                    gitSync.commitEdit(ALICE, ALICE_EDIT_MESSAGE) { root, _ ->
+                        savePrepared.complete(File(root, "other.gpg").isFile)
+                        EncryptedEdit("local edit".toByteArray(), PersonIdent("Alice", "alice@example.com"))
+                    }
+                }
+            testScheduler.runCurrent()
+            assertFalse(savePrepared.isCompleted)
+            releaseFetch.countDown()
+            syncing.await()
+            assertFalse(gitSync.syncState.value.syncing)
+            save.await()
+            assertTrue(savePrepared.await())
+            assertEquals(EDIT_UNPUSHED, gitSync.syncState.value.status.unpushed)
+        } finally {
+            releaseFetch.countDown()
+            listener.remove()
+        }
+    }
+
     private suspend fun assertPushRejected(refusal: String) {
         gitSync.clone(remote.uri, repoDir.toPath())
         edit("local edit")
         val remoteHead = head(remote.directory)
 
-        val failure = withReadOnlyPushUrl(refusal) { runCatching { gitSync.push() }.exceptionOrNull() }
+        val failure = withReadOnlyPushUrl(refusal) { runCatching { gitSync.pushOrSync() }.exceptionOrNull() }
 
         assertEquals(SyncError.PushRejected, failure)
         assertEquals(SyncError.PushRejected, gitSync.syncState.value.error)

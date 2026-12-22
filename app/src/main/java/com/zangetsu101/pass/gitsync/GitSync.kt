@@ -43,7 +43,7 @@ interface GitSync {
         prepare: (originalCiphertext: ByteArray) -> PersonIdent,
     ): FileCommitInfo
 
-    suspend fun push()
+    suspend fun pushOrSync()
 
     suspend fun syncStatus(): SyncStatus
 

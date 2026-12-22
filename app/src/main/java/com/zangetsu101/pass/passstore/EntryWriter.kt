@@ -14,6 +14,7 @@ import com.zangetsu101.pass.keymanagement.gpg.GpgKeyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -135,8 +136,7 @@ class EntryWriter
                         }
                         EntryEncryption(keyStore.publicKeySource()).author()
                     }
-                    pushInBackground(reportFailure = false)
-                    refreshIndex()
+                    publishCommit(reportFailure = false).join()
                 }.await()
         }
 
@@ -151,8 +151,7 @@ class EntryWriter
                     if (!source.ciphertextDigest.contentEquals(original.ciphertextDigest())) throw EntrySaveError(staleMessage)
                     encryptFile(root, source.entry.path, plaintext)
                 }
-            pushInBackground(reportFailure = true)
-            scope.launch { refreshIndex() }
+            publishCommit(reportFailure = true)
             return commit
         }
 
@@ -168,8 +167,7 @@ class EntryWriter
                     if (!expectedDigest.contentEquals(original?.ciphertextDigest())) throw EntrySaveError(PATH_CHANGED_MESSAGE)
                     encryptFile(root, path.filePath, plaintext)
                 }
-            pushInBackground(reportPushFailure)
-            refreshIndex()
+            publishCommit(reportPushFailure).join()
             return commit
         }
 
@@ -182,16 +180,19 @@ class EntryWriter
             return EncryptedEdit(encryption.encrypt(root, filePath, plaintext), encryption.author())
         }
 
-        private fun pushInBackground(reportFailure: Boolean) {
+        /** Returns the job that refreshes the index with the local change. The push goes on after it. */
+        private fun publishCommit(reportFailure: Boolean): Job {
             scope.launch {
                 try {
-                    gitSync.push()
+                    gitSync.pushOrSync()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     if (reportFailure) failures.trySend(Unit)
                 }
+                refreshIndex()
             }
+            return scope.launch { refreshIndex() }
         }
 
         private suspend fun refreshIndex() {

@@ -2,9 +2,11 @@
 package com.zangetsu101.pass.passstore
 
 import com.zangetsu101.pass.decryption.ciphertextDigest
+import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.testing.TestPassStore
 import com.zangetsu101.pass.testing.testPassStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -46,6 +48,28 @@ class EntryWriterTest {
 
             assertEquals(1, pushFailures.size)
             assertEquals("new\nlogin: alice\n", store.read(ALICE))
+        }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `the index has the entries that the push of a save brought from the remote`(pushSucceeds: Boolean) =
+        writerTest {
+            val source = store.decrypt(store.write(ALICE, "old\n"))
+            store.git.pushAnswer = {
+                delay(1)
+                store.addFile("web/gitlab.com/bob.gpg")
+                if (!pushSucceeds) throw SyncError.PushRejected
+            }
+
+            store.writer.save(source, "new", "", PasswordSource.Given)
+            advanceUntilIdle()
+
+            assertEquals(
+                setOf(ALICE, "web/gitlab.com/bob.gpg"),
+                store.passStore.index.value
+                    .map { it.path }
+                    .toSet(),
+            )
         }
 
     @Test

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.passstore
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -63,6 +66,29 @@ class PassStoreImplTest {
 
             assertEquals(listOf("web/github.com/alice.gpg"), store.index.value.map { it.path })
             assertEquals(setOf("web", "web/github.com", "shared"), store.folders.value)
+        }
+
+    @Test
+    fun `an older index build does not replace the result of a newer one`() =
+        runTest {
+            addFile("old/alice.gpg")
+            addFile("new/bob.gpg")
+            val roots = mutableListOf(File(root, "old"), File(root, "new"))
+            lateinit var store: PassStoreImpl
+            var newerBuild: Job? = null
+            store =
+                PassStoreImpl({
+                    val directory = roots.removeFirst()
+                    if (newerBuild == null) {
+                        newerBuild = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { store.buildIndex() }
+                    }
+                    directory
+                }, Dispatchers.Unconfined)
+
+            store.buildIndex()
+            newerBuild?.join()
+
+            assertEquals(listOf("bob.gpg"), store.index.value.map { it.path })
         }
 
     @Test
