@@ -127,31 +127,39 @@ class GitSyncImpl
             }
         }
 
-        override suspend fun sync(): SyncResult =
-            withRepositoryLock {
-                state.update { it.copy(syncing = true, command = GitCommand(GitOperation.FETCH), error = null, outcome = null) }
-                try {
-                    openRepo(repository.directory()).use { git ->
-                        try {
-                            syncRepository(git)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            throw conflictWithLastFetch(git) ?: failure
-                        } finally {
-                            withContext(NonCancellable) { publishStatus(git) }
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    val error = syncStepError(failure, state.value.command ?: GitCommand(GitOperation.FETCH))
-                    state.update { it.copy(error = error) }
-                    throw error
-                } finally {
-                    state.update { it.copy(syncing = false, command = null) }
-                }
+        override suspend fun sync(): SyncResult = withRepositoryLock { syncLocked() }
+
+        private suspend fun syncLocked(): SyncResult {
+            state.update {
+                it.copy(
+                    syncing = true,
+                    command = GitCommand(GitOperation.FETCH),
+                    error = it.error as? SyncError.Conflict,
+                    outcome = null,
+                )
             }
+            return try {
+                openRepo(repository.directory()).use { git ->
+                    try {
+                        syncRepository(git)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        throw conflictWithLastFetch(git) ?: failure
+                    } finally {
+                        withContext(NonCancellable) { publishStatus(git) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val error = syncStepError(failure, state.value.command ?: GitCommand(GitOperation.FETCH))
+                state.update { it.copy(error = error) }
+                throw error
+            } finally {
+                state.update { it.copy(syncing = false, command = null) }
+            }
+        }
 
         private suspend fun syncRepository(git: Git): SyncResult {
             val repo = git.repository
@@ -200,7 +208,7 @@ class GitSyncImpl
                     pushedCommits = pushedCommits,
                     time = lastSync,
                 )
-            state.update { it.copy(outcome = result) }
+            state.update { it.copy(error = null, outcome = result) }
             return result
         }
 
@@ -543,36 +551,45 @@ class GitSyncImpl
                 }
             }
 
-        override suspend fun push() {
+        override suspend fun pushOrSync() {
             withRepositoryLock {
-                openRepo(repository.directory()).use { git ->
-                    val remote = remoteBranch(git)
-                    val head = git.repository.resolve(Constants.HEAD)
-                    val upstream = git.repository.resolve(remote.trackingRef)
-                    if (upstream == head) return@use
-                    val pushedCommits = if (upstream == null) git.log().call().count() else commitsBetween(git, upstream, head).size
-
-                    state.update { it.copy(command = remote.pushCommand) }
-                    try {
-                        pushBranch(git, remote, remoteSshKey(git, remote)?.let(::makeSshCallback))
-                        val result = SyncResult(emptyList(), emptyList(), pushedCommits, recordSyncTime())
-                        state.update { it.copy(error = null, outcome = result) }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        val error = syncStepError(failure, remote.pushCommand)
-                        val conflict = conflictWithLastFetch(git)
-                        state.update { it.copy(error = conflict ?: error) }
-                        throw error
-                    } finally {
-                        withContext(NonCancellable) {
-                            publishStatus(git)
-                            state.update { it.copy(command = null) }
-                        }
-                    }
+                try {
+                    if (tryPush() == PushAttempt.REMOTE_AHEAD) syncLocked()
+                } finally {
+                    state.update { it.copy(command = null) }
                 }
             }
         }
+
+        private enum class PushAttempt { DONE, REMOTE_AHEAD }
+
+        private suspend fun tryPush(): PushAttempt =
+            openRepo(repository.directory()).use { git ->
+                val remote = remoteBranch(git)
+                val head = git.repository.resolve(Constants.HEAD)
+                val upstream = git.repository.resolve(remote.trackingRef)
+                if (upstream == head) return@use PushAttempt.DONE
+                val pushedCommits = if (upstream == null) git.log().call().count() else commitsBetween(git, upstream, head).size
+
+                state.update { it.copy(command = remote.pushCommand) }
+                try {
+                    pushBranch(git, remote, remoteSshKey(git, remote)?.let(::makeSshCallback))
+                    val result = SyncResult(emptyList(), emptyList(), pushedCommits, recordSyncTime())
+                    state.update { it.copy(error = null, outcome = result) }
+                    PushAttempt.DONE
+                } catch (_: SyncError.RemoteAhead) {
+                    PushAttempt.REMOTE_AHEAD
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    val error = syncStepError(failure, remote.pushCommand)
+                    val conflict = conflictWithLastFetch(git)
+                    state.update { it.copy(error = conflict ?: error) }
+                    throw error
+                } finally {
+                    withContext(NonCancellable) { publishStatus(git) }
+                }
+            }
 
         private data class RemoteBranch(
             val name: String,

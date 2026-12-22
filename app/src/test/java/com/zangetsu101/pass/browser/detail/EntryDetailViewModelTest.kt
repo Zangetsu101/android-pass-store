@@ -11,6 +11,8 @@ import com.zangetsu101.pass.browser.unlock.Copied
 import com.zangetsu101.pass.browser.unlock.UnlockState
 import com.zangetsu101.pass.decryption.DecryptedEntry
 import com.zangetsu101.pass.gitsync.FileCommitInfo
+import com.zangetsu101.pass.gitsync.SyncState
+import com.zangetsu101.pass.gitsync.SyncStatus
 import com.zangetsu101.pass.keymanagement.session.EndReason
 import com.zangetsu101.pass.keymanagement.session.SessionError
 import com.zangetsu101.pass.passstore.EntryPath
@@ -44,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EntryDetailViewModelTest {
@@ -603,6 +606,20 @@ class EntryDetailViewModelTest {
             val viewModel = createViewModel(checkNotNull(store.passStore.readEntry(LOGIN_PATH)))
 
             assertEquals(GitStatus.Tracked(lastCommit), viewModel.state.value.gitStatus)
+        }
+
+    @Test
+    fun `the git status changes when a sync replaces the commit of the entry`() =
+        detailTest {
+            store.writer.insert(EntryPath("example.com/alice"), null, "password", "", PasswordSource.Given)
+            val entry = checkNotNull(store.passStore.readEntry(LOGIN_PATH))
+            val viewModel = createViewModel(entry)
+
+            store.git.seed(LOGIN_PATH, entry.encryptedFile.readBytes())
+            store.git.syncState.value = SyncState(status = SyncStatus(localCommit = "rebased"))
+            runCurrent()
+
+            assertEquals(GitStatus.Tracked(FileCommitInfo("0000002", Instant.ofEpochSecond(2))), viewModel.state.value.gitStatus)
         }
 
     @Test

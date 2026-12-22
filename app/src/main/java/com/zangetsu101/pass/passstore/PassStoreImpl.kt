@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.apache.commons.text.similarity.LevenshteinDistance
 import java.io.File
@@ -20,6 +22,7 @@ class PassStoreImpl
         private val repository: RepositoryLocation,
         @Named("IoDispatcher") private val ioDispatcher: CoroutineDispatcher,
     ) : PassStore {
+        private val indexLock = Mutex()
         private val _index = MutableStateFlow<List<PassEntry>>(emptyList())
         override val index: StateFlow<List<PassEntry>> = _index.asStateFlow()
 
@@ -38,23 +41,24 @@ class PassStoreImpl
                 parseEntry(filePath, file)
             }
 
-        override suspend fun buildIndex(): List<PassEntry> =
-            withContext(ioDispatcher) {
-                val repoDir = repository.directory()
-                val entries = mutableListOf<PassEntry>()
-                val directories = mutableSetOf<String>()
-                repoDir.walkTopDown().forEach { file ->
-                    val relativePath = file.relativeTo(repoDir).invariantSeparatorsPath
-                    if (file.isFile && file.name.endsWith(".gpg")) {
-                        entries.add(parseEntry(relativePath, file))
-                    } else if (relativePath.isNotEmpty() && !relativePath.startsWith('.') && "/." !in relativePath && file.isDirectory) {
-                        directories.add(relativePath)
-                    }
+        override suspend fun buildIndex(): List<PassEntry> = withContext(ioDispatcher) { indexLock.withLock { readEntries() } }
+
+        private fun readEntries(): List<PassEntry> {
+            val repoDir = repository.directory()
+            val entries = mutableListOf<PassEntry>()
+            val directories = mutableSetOf<String>()
+            repoDir.walkTopDown().forEach { file ->
+                val relativePath = file.relativeTo(repoDir).invariantSeparatorsPath
+                if (file.isFile && file.name.endsWith(".gpg")) {
+                    entries.add(parseEntry(relativePath, file))
+                } else if (relativePath.isNotEmpty() && !relativePath.startsWith('.') && "/." !in relativePath && file.isDirectory) {
+                    directories.add(relativePath)
                 }
-                _folders.value = directories
-                _index.value = entries
-                entries
             }
+            _folders.value = directories
+            _index.value = entries
+            return entries
+        }
 
         override fun search(query: String): List<PassEntry> {
             val q = query.lowercase()

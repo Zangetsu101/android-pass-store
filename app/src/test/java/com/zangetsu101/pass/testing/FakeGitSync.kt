@@ -21,7 +21,6 @@ import java.time.Instant
  * Git tracks a file only after [seed] or a commit. A commit changes the file on disk and goes into [commits].
  * `GitSyncContract` checks the commits against `GitSyncImpl`.
  * The fake does not have the checks of `GitSyncImpl` for a busy repository and for paths that differ only in case.
- * [sync], [push], [syncStatus] and [discardUnpushed] have scripted answers.
  * [commitAnswer] runs before each commit. A commit fails when it throws.
  */
 internal class FakeGitSync(
@@ -104,7 +103,7 @@ internal class FakeGitSync(
         return record(path, message)
     }
 
-    override suspend fun push() = pushAnswer()
+    override suspend fun pushOrSync() = pushAnswer()
 
     override suspend fun syncStatus() = statusAnswer()
 
