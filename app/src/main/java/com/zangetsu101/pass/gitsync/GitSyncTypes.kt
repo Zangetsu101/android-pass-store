@@ -11,6 +11,7 @@ data class FileCommitInfo(
 data class SyncResult(
     val newEntries: List<String>,
     val removedEntries: List<String>,
+    val pushedCommits: Int,
     val lastSyncTime: Instant,
 )
 
@@ -40,11 +41,20 @@ enum class EntryChangeAction {
     EDITED,
 }
 
+enum class GitOperation { FETCH, REBASE, PUSH }
+
+data class GitCommand(
+    val operation: GitOperation,
+    val target: String? = null,
+) {
+    override fun toString(): String = listOfNotNull("git", operation.name.lowercase(), target).joinToString(" ")
+}
+
 data class SyncState(
     val status: SyncStatus = SyncStatus(),
-    val command: String? = null,
+    val command: GitCommand? = null,
     val error: SyncError? = null,
-    val completed: Boolean = false,
+    val result: SyncResult? = null,
 )
 
 sealed class SyncError : Exception() {
@@ -58,8 +68,40 @@ sealed class SyncError : Exception() {
         override val message: String get() = "sync conflict · ${paths.joinToString()}"
     }
 
-    data class RecoveryFailure(
-        override val message: String,
+    data class PushRejected(
+        override val message: String = "the remote rejected the push. check that your ssh key has write access and try again.",
+    ) : SyncError()
+
+    data class BranchMissing(
+        val trackingName: String,
+    ) : SyncError() {
+        override val message: String get() = "the tracked branch is missing. check the remote branch."
+    }
+
+    data class UnrelatedHistories(
+        val trackingName: String,
+    ) : SyncError() {
+        override val message: String get() = "the remote replaced its history. check the remote branch before syncing."
+    }
+
+    data class RemoteAhead(
+        val command: GitCommand,
+    ) : SyncError() {
+        override val message: String get() = "the remote has new commits. sync before you push."
+    }
+
+    data class WorkingCopyDirty(
+        override val message: String = "the working copy has unfinished changes. resolve them before syncing.",
+    ) : SyncError()
+
+    data class CommandFailed(
+        val command: GitCommand,
+    ) : SyncError() {
+        override val message: String get() = "$command failed. try syncing again."
+    }
+
+    data class DiscardRejected(
+        override val message: String = "the working copy changed. return home and sync again before discarding.",
     ) : SyncError()
 
     data class RemoteUnreachable(

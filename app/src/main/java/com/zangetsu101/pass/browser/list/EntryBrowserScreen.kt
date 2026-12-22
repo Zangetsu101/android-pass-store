@@ -98,8 +98,8 @@ internal fun EntryBrowserScreen(
             delay(15_000)
         }
     }
-    val showSuccess by produceState(false, sync.completed, lastSync) {
-        value = sync.completed && lastSync != null && Duration.between(lastSync, Instant.now()).seconds < 4
+    val showSuccess by produceState(false, sync.result, lastSync) {
+        value = sync.result != null && lastSync != null && Duration.between(lastSync, Instant.now()).seconds < 4
         if (value) {
             delay(4_000)
             value = false
@@ -223,7 +223,7 @@ internal fun EntryBrowserScreen(
                         modifier = Modifier.size(10.dp).rotate(syncRotation),
                     )
                     Text(
-                        sync.command ?: "syncing…",
+                        sync.command?.toString() ?: "syncing…",
                         style = PassType.Body,
                         color = PassColorsDark.Accent,
                     )

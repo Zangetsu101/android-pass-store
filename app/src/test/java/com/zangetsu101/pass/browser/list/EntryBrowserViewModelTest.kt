@@ -117,7 +117,7 @@ class EntryBrowserViewModelTest {
             store.git.syncAnswer = {
                 pulled.await()
                 store.addFile("example.com/bob.gpg")
-                SyncResult(listOf("example.com/bob.gpg"), emptyList(), Instant.EPOCH)
+                SyncResult(listOf("example.com/bob.gpg"), emptyList(), pushedCommits = 0, Instant.EPOCH)
             }
             val vm = createViewModel()
             advanceUntilIdle()
@@ -140,7 +140,7 @@ class EntryBrowserViewModelTest {
             store.git.syncAnswer = {
                 pulled.await()
                 store.addFile("example.com/pulled-${++syncs}.gpg")
-                SyncResult(emptyList(), emptyList(), Instant.EPOCH)
+                SyncResult(emptyList(), emptyList(), pushedCommits = 0, Instant.EPOCH)
             }
             val vm = createViewModel()
             advanceUntilIdle()

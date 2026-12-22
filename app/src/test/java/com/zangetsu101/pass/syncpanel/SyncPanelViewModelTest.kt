@@ -77,7 +77,7 @@ class SyncPanelViewModelTest {
     fun `a discard that the remote rejects stays in the panel with the message of the sync error`() =
         runTest(dispatcher) {
             val store = storeWithUnpushedEntry()
-            store.git.discardAnswer = { throw SyncError.RecoveryFailure("sync again") }
+            store.git.discardAnswer = { throw SyncError.DiscardRejected("sync again") }
             val viewModel = SyncPanelViewModel(store.git, store.passStore)
 
             viewModel.discardUnpushed(status)
