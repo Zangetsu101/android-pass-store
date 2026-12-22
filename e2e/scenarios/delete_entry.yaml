@@ -21,7 +21,7 @@ appId: com.zangetsu101.pass
 - tapOn: "delete"
 - tapOn: "delete"
 - extendedWaitUntil:
-    visible: ".*the remote rejected the push.*"
+    visible: "push rejected"
     timeout: 30000
 - assertNotVisible: "alex\\.dev"
 - takeScreenshot: "30-home-after-delete"

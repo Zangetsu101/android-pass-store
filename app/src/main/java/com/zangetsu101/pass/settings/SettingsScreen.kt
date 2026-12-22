@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.settings
 
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.zangetsu101.pass.ui.components.PassBottomSheet
 import com.zangetsu101.pass.ui.components.PassScaffold
 import com.zangetsu101.pass.ui.components.SheetTitle
+import com.zangetsu101.pass.ui.shareSshKey
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
@@ -123,17 +123,7 @@ fun SettingsScreen(
                     TappableRow(
                         label = "ssh key",
                         value = sshKey!!.substringBefore(" "),
-                        onClick = {
-                            context.startActivity(
-                                Intent.createChooser(
-                                    Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, sshKey)
-                                    },
-                                    "share ssh key",
-                                ),
-                            )
-                        },
+                        onClick = { context.shareSshKey(sshKey!!) },
                     )
                 } else {
                     MetaRow("ssh key", "none")

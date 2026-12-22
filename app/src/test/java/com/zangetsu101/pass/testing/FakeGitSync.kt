@@ -10,7 +10,6 @@ import com.zangetsu101.pass.gitsync.SyncState
 import com.zangetsu101.pass.gitsync.SyncStatus
 import com.zangetsu101.pass.keymanagement.SshKeyPair
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import org.eclipse.jgit.lib.PersonIdent
 import org.eclipse.jgit.lib.ProgressMonitor
 import java.io.File
@@ -49,7 +48,7 @@ internal class FakeGitSync(
     var discardAnswer: suspend (expected: SyncStatus) -> Unit = {}
     var commitAnswer: suspend () -> Unit = {}
 
-    override val syncState: StateFlow<SyncState> = MutableStateFlow(SyncState())
+    override val syncState = MutableStateFlow(SyncState())
 
     /** Writes [ciphertext] at [path] as a commit that a pull brought in. */
     fun seed(

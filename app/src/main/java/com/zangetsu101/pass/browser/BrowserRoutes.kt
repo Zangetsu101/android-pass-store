@@ -37,7 +37,6 @@ fun EntryBrowserRoute(
     onOpenEntry: (PassEntry) -> Unit,
     onNewEntry: (initialPath: String) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSyncPanel: () -> Unit,
     addedPath: String? = null,
     onAddedPathHandled: () -> Unit = {},
 ) {
@@ -46,7 +45,6 @@ fun EntryBrowserRoute(
         updateViewModel = hiltViewModel(),
         onOpenEntry = onOpenEntry,
         onOpenSettings = onOpenSettings,
-        onOpenSyncPanel = onOpenSyncPanel,
         onNewEntry = onNewEntry,
         addedPath = addedPath,
         onAddedPathHandled = onAddedPathHandled,

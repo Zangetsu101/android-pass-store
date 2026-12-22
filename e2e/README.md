@@ -121,7 +121,7 @@ can override its location. Set `ANDROID_SERIAL` when several devices are connect
 | `onboarding_gpg_auth` | GPG import with auth subkey, extraction with passphrase, clone |
 | `entry_tap` | Fresh GPG-auth onboarding, entry tap, session passphrase, biometric prompt |
 | `otp` | OTP card for the four OTP entries: code, copy, caption, no password card, errors |
-| `edit_login` | Edit a decrypted login, verify the saved value, and capture synced, rejected push, and sync recovery states |
+| `edit_login` | Edit a decrypted login, verify the saved value, sync with no change, then check the rejected push and try it again |
 | `new_login` | Add a login in a new folder and verify that Home selects it |
 | `new_login_path` | Check folder suggestions, existing-entry suggestions, and empty-segment path validation on the new-entry form |
 | `generate_login` | Open the form with a generated password, choose length 32, check the state of the chips, save, and verify that Home selects the entry |
