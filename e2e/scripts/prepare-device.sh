@@ -16,6 +16,38 @@ fingerprint_count() {
   ' build/e2e/fingerprint-state.txt
 }
 
+screen_is_clear() {
+  local windows policy
+  windows=$(adb shell dumpsys window windows)
+  policy=$(adb shell dumpsys window policy)
+  ! grep -q "Application Not Responding" <<< "$windows" &&
+    grep -A1 KeyguardServiceDelegate <<< "$policy" | grep -q showing=false
+}
+
+# During a slow boot, System UI can stop responding. Android then shows an error
+# dialog or restarts System UI, and a restart brings the lock screen back. With a
+# PIN, the lock screen covers Settings. So close the dialog and the lock screen
+# first, and set the PIN only when the screen stays clear.
+set_pin_on_clear_screen() {
+  local try clear_checks=0
+  for ((try=0; try<60; try++)); do
+    if screen_is_clear; then
+      clear_checks=$((clear_checks + 1))
+      if (( clear_checks == 3 )); then
+        adb shell locksettings set-pin --user "$user_id" 1234
+        return
+      fi
+    else
+      clear_checks=0
+      adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null
+      adb shell wm dismiss-keyguard
+    fi
+    sleep 1
+  done
+  echo "The lock screen or an error dialog did not go away." >&2
+  return 1
+}
+
 count=$(fingerprint_count)
 if (( count > 0 )); then
   echo "Fingerprint already enrolled; leaving device credentials unchanged."
@@ -28,7 +60,7 @@ fi
 if adb shell locksettings verify --old 1234 --user "$user_id" > build/e2e/lock-check.log 2>&1; then
   :
 elif adb shell locksettings verify --user "$user_id" >> build/e2e/lock-check.log 2>&1; then
-  adb shell locksettings set-pin --user "$user_id" 1234
+  set_pin_on_clear_screen
 else
   echo "Enroll a fingerprint manually, or use a test emulator with PIN 1234. Existing credentials were preserved." >&2
   exit 1
@@ -37,6 +69,10 @@ fi
 # enrollment intro. Restart Settings and try again when that happens.
 driver_args=()
 for attempt in 1 2 3; do
+  if ! screen_is_clear; then
+    adb shell locksettings clear --user "$user_id" --old 1234
+    set_pin_on_clear_screen
+  fi
   adb shell am force-stop com.android.settings
   adb shell am start -a android.settings.FINGERPRINT_ENROLL
   if "$MAESTRO_BIN" test --device "$ANDROID_SERIAL" "${driver_args[@]}" \
