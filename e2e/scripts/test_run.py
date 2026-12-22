@@ -19,6 +19,8 @@ elif args == ['shell', 'dumpsys', 'fingerprint']:
     print('{"prints":[{"id":0,"count":%d}]}' % int(enrolled))
 elif args == ['shell', 'dumpsys', 'window']:
     print('mCurrentFocus=Window{app}')
+elif args == ['shell', 'dumpsys', 'window', 'policy']:
+    print('    KeyguardServiceDelegate\n      showing=false')
 elif args[:3] == ['shell', 'getprop', 'ro.kernel.qemu']:
     print(1)
 elif args[:3] == ['shell', 'locksettings', 'verify']:
