@@ -7,9 +7,12 @@ appId: com.zangetsu101.pass
     timeout: 10000
 - tapOn: "synced · .*"
 - extendedWaitUntil:
-    visible: "✓ sync complete"
+    visible: "✓ up to date"
     timeout: 60000
 - takeScreenshot: "24-synced"
+- extendedWaitUntil:
+    visible: "synced · just now"
+    timeout: 30000
 - tapOn: "alex\\.dev"
 - extendedWaitUntil:
     visible: "start session"
@@ -36,12 +39,16 @@ appId: com.zangetsu101.pass
 - back
 # The read-only key cannot push, so Home shows the rejected push and the commit stays local.
 - extendedWaitUntil:
-    visible: ".*the remote rejected the push.*"
+    visible: "push rejected"
     timeout: 30000
-- assertVisible: "error"
+- assertVisible: "no access · ↑1"
+- assertVisible: "your ssh key has no write access"
+- assertVisible: "share key"
 - takeScreenshot: "24-push-rejected"
-- tapOn: ".*view.details.*"
-- assertVisible: "sync recovery"
-- assertVisible: "Edit password for dev/github\\.com/alex\\.dev using editor\\."
-- assertVisible: "dev/github\\.com/alex\\.dev"
-- takeScreenshot: "24-sync-recovery"
+- tapOn: "retry"
+- extendedWaitUntil:
+    visible: ".*syncing….*"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "push rejected"
+    timeout: 60000

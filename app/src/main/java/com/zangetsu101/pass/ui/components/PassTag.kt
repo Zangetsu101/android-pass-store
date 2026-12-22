@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
@@ -16,14 +17,15 @@ import com.zangetsu101.pass.ui.theme.PassType
 fun PassTag(
     label: String,
     modifier: Modifier = Modifier,
+    tone: Color = PassColorsDark.Accent,
 ) {
     Text(
         text = label,
-        style = PassType.Caption.copy(color = PassColorsDark.Accent),
+        style = PassType.Caption.copy(color = tone),
         modifier =
             modifier
                 .clip(PassShapes.extraSmall)
-                .background(PassColorsDark.AccentDim)
+                .background(tone.copy(alpha = PassColorsDark.AccentDim.alpha))
                 .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }

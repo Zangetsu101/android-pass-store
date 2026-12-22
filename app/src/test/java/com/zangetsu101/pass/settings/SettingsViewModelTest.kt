@@ -170,7 +170,7 @@ class SettingsViewModelTest {
     @Test
     fun `the state shows no sync time when git cannot read the status`() =
         screenTest { screen ->
-            screen.git.statusAnswer = { throw SyncError.RemoteUnreachable() }
+            screen.git.statusAnswer = { throw SyncError.RemoteUnreachable }
 
             val vm = screen.open()
             advanceUntilIdle()

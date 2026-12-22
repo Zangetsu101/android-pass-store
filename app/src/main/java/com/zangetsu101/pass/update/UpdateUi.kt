@@ -33,7 +33,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import com.zangetsu101.pass.ui.components.PassBanner
+import com.zangetsu101.pass.ui.components.PassBannerRow
 import com.zangetsu101.pass.ui.components.PassBottomSheet
+import com.zangetsu101.pass.ui.components.PassSmallButton
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
@@ -56,14 +59,7 @@ fun UpdateBanner(
     modifier: Modifier = Modifier,
 ) {
     val tone = state.tone()
-    Box(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .background(PassColorsDark.Surface, PassShapes.small)
-                .border(1.dp, if (state.download is DownloadStatus.Failed) tone else tone.copy(alpha = 0.45f), PassShapes.small)
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-    ) {
+    PassBanner(borderColor = if (state.download is DownloadStatus.Failed) tone else tone.copy(alpha = 0.45f), modifier = modifier) {
         UpdateCardContent(state, showDismiss = true, onNotes = onNotes, viewModel = viewModel)
     }
 }
@@ -105,87 +101,45 @@ private fun UpdateCardContent(
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         when (val download = state.download) {
             is DownloadStatus.Downloading -> {
-                CardRow(
+                PassBannerRow(
                     title = "downloading v${release?.versionName.orEmpty()}… ${download.percent}%",
                     tone = tone,
-                ) { SmallButton("cancel", PassColorsDark.TextDim, ghost = true, onClick = onCancel) }
+                ) { PassSmallButton("cancel", PassColorsDark.TextDim, ghost = true, onClick = onCancel) }
                 ProgressBar(download.percent / 100f, tone)
             }
 
             DownloadStatus.Verifying -> {
-                CardRow(title = "verifying sha-256…", tone = tone) {}
+                PassBannerRow(title = "verifying sha-256…", tone = tone) {}
                 ProgressBar(1f, tone)
             }
 
             DownloadStatus.Installing -> {
-                CardRow(title = "waiting for android installer…", tone = tone) {}
+                PassBannerRow(title = "waiting for android installer…", tone = tone) {}
                 ProgressBar(1f, tone)
             }
 
             is DownloadStatus.Failed -> {
-                CardRow(title = download.message, sub = "tap retry or check the github release", tone = tone) {
-                    SmallButton("retry", tone, onClick = onUpdate)
+                PassBannerRow(title = download.message, sub = "tap retry or check the github release", tone = tone) {
+                    PassSmallButton("retry", tone, onClick = onUpdate)
                     CloseButton(onCloseError)
                 }
             }
 
             DownloadStatus.Idle -> {
                 if (release != null) {
-                    CardRow(
+                    PassBannerRow(
                         title = "v${release.versionName} available",
                         sub = "current: v${state.installed.versionName} · ${state.channel.label}",
                         tone = tone,
                     ) {
-                        SmallButton("notes", PassColorsDark.TextDim, ghost = true, onClick = onNotes)
-                        SmallButton("update", tone, onClick = onUpdate)
+                        PassSmallButton("notes", PassColorsDark.TextDim, ghost = true, onClick = onNotes)
+                        PassSmallButton("update", tone, onClick = onUpdate)
                         if (showDismiss) CloseButton(onDismiss)
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun CardRow(
-    title: String,
-    tone: Color,
-    sub: String? = null,
-    actions: @Composable () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                title,
-                style = PassType.Body.copy(color = tone, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (sub != null) {
-                Text(sub, style = PassType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { actions() }
-    }
-}
-
-@Composable
-private fun SmallButton(
-    label: String,
-    tone: Color,
-    ghost: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Text(
-        label,
-        style = PassType.Caption.copy(color = tone, fontWeight = if (ghost) FontWeight.Normal else FontWeight.SemiBold),
-        modifier =
-            Modifier
-                .background(if (ghost) Color.Transparent else tone.copy(alpha = 0.12f), PassShapes.small)
-                .border(1.dp, if (ghost) PassColorsDark.Border2 else tone, PassShapes.small)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 9.dp, vertical = 4.dp),
-    )
 }
 
 @Composable
@@ -329,9 +283,9 @@ private fun InstallPermissionContent(
             style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            SmallButton("cancel", PassColorsDark.TextDim, ghost = true, onClick = onCancel)
+            PassSmallButton("cancel", PassColorsDark.TextDim, ghost = true, onClick = onCancel)
             Spacer(Modifier.padding(start = 6.dp))
-            SmallButton("open settings → allow", PassColorsDark.Accent, onClick = onOpenSettings)
+            PassSmallButton("open settings → allow", PassColorsDark.Accent, onClick = onOpenSettings)
         }
     }
 }

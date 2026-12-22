@@ -32,7 +32,7 @@ appId: com.zangetsu101.pass
 - assertNotVisible: "new entry"
 - takeScreenshot: "26-home-tree-selected"
 - extendedWaitUntil:
-    visible: ".*the remote rejected the push.*"
+    visible: "push rejected"
     timeout: 30000
 - tapOn: "flat view"
 - assertVisible:

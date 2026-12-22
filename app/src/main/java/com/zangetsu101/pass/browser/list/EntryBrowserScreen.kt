@@ -56,14 +56,20 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zangetsu101.pass.passstore.PassEntry
+import com.zangetsu101.pass.ui.components.PassBanner
+import com.zangetsu101.pass.ui.components.PassBannerRow
 import com.zangetsu101.pass.ui.components.PassScaffold
+import com.zangetsu101.pass.ui.components.PassSmallButton
 import com.zangetsu101.pass.ui.components.PassTag
 import com.zangetsu101.pass.ui.components.PassTextField
+import com.zangetsu101.pass.ui.shareSshKey
 import com.zangetsu101.pass.ui.theme.PassColorsDark
 import com.zangetsu101.pass.ui.theme.PassShapes
 import com.zangetsu101.pass.ui.theme.PassType
@@ -81,7 +87,6 @@ internal fun EntryBrowserScreen(
     updateViewModel: UpdateViewModel,
     onOpenEntry: (PassEntry) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSyncPanel: () -> Unit,
     onNewEntry: (String) -> Unit,
     addedPath: String?,
     onAddedPathHandled: () -> Unit,
@@ -90,32 +95,20 @@ internal fun EntryBrowserScreen(
     val sync by viewModel.syncState.collectAsState()
     val update by updateViewModel.state.collectAsState()
     var updateNotesOpen by remember { mutableStateOf(false) }
-    val chipBusy = state.syncing || sync.command != null
-    val lastSync = sync.status.lastSyncTime
-    val now by produceState(Instant.now(), lastSync) {
+    val sshKey by viewModel.sshPublicKey.collectAsState()
+    val context = LocalContext.current
+    val now by produceState(Instant.now(), sync) {
         while (true) {
-            value = Instant.now()
-            delay(15_000)
+            val time = Instant.now()
+            value = time
+            val outcome = sync.recentOutcome(time)
+            delay(if (outcome == null) 15_000 else Duration.between(time, outcome.time + OUTCOME_DURATION).toMillis() + 1)
         }
     }
-    val showSuccess by produceState(false, sync.result, lastSync) {
-        value = sync.result != null && lastSync != null && Duration.between(lastSync, Instant.now()).seconds < 4
-        if (value) {
-            delay(4_000)
-            value = false
-        }
-    }
-    val (syncLabel, chipColor) =
-        when {
-            chipBusy -> (if (state.syncing) "syncing…" else "pushing…") to PassColorsDark.Accent
-            sync.error != null -> "error" to PassColorsDark.Danger
-            sync.status.unpushed.isNotEmpty() -> "↑${sync.status.unpushed.size} unpushed" to PassColorsDark.TextDim
-            sync.status.isSynced && lastSync != null -> "synced · ${syncAge(lastSync, now)}" to PassColorsDark.Accent
-            sync.status.isSynced -> "synced" to PassColorsDark.Accent
-            else -> "sync" to PassColorsDark.TextDim
-        }
+    val chip = sync.chip(now, refreshing = state.refreshing)
+    val chipColor = chip.tone.color()
 
-    val syncRotation by if (chipBusy) {
+    val syncRotation by if (chip.busy) {
         rememberInfiniteTransition(label = "sync").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
@@ -138,7 +131,7 @@ internal fun EntryBrowserScreen(
     PassScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (!state.syncing) {
+            if (!state.refreshing) {
                 FloatingActionButton(
                     onClick = { onNewEntry(state.searchQuery) },
                     modifier =
@@ -166,9 +159,10 @@ internal fun EntryBrowserScreen(
                 Row(
                     modifier =
                         Modifier
+                            .weight(1f, fill = false)
                             .background(PassColorsDark.Surface, PassShapes.small)
                             .border(1.dp, PassColorsDark.Border2, PassShapes.small)
-                            .clickable(enabled = !chipBusy, onClick = viewModel::sync)
+                            .clickable(enabled = !chip.busy, onClick = viewModel::sync)
                             .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -179,7 +173,7 @@ internal fun EntryBrowserScreen(
                         tint = chipColor,
                         modifier = Modifier.size(11.dp).rotate(syncRotation),
                     )
-                    Text(syncLabel, style = PassType.Caption, color = chipColor, maxLines = 1)
+                    Text(chip.label, style = PassType.Caption, color = chipColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 ViewToggleButton(state.treeView, viewModel::toggleView)
                 IconButton(onClick = onOpenSettings) {
@@ -204,7 +198,7 @@ internal fun EntryBrowserScreen(
                 }
             }
 
-            if (state.syncing) {
+            if (state.refreshing) {
                 Row(
                     modifier =
                         Modifier
@@ -229,28 +223,14 @@ internal fun EntryBrowserScreen(
                     )
                 }
             } else {
-                val error = sync.error?.message
-                if (error != null) {
-                    Text(
-                        // No-break spaces keep the link on one line.
-                        "$error view\u00A0details\u00A0›",
-                        style = PassType.Body,
-                        color = PassColorsDark.Danger,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .background(PassColorsDark.Surface, PassShapes.small)
-                                .border(1.dp, PassColorsDark.Danger, PassShapes.small)
-                                .clickable(onClick = onOpenSyncPanel)
-                                .padding(12.dp),
-                    )
-                } else if (showSuccess) {
-                    Text(
-                        "✓ sync complete",
-                        style = PassType.Body,
-                        color = PassColorsDark.Accent,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                sync.error?.problem()?.let { problem ->
+                    SyncProblemBanner(
+                        problem = problem,
+                        sshKey = sshKey,
+                        onShareKey = context::shareSshKey,
+                        onRetry = viewModel::sync,
+                        onReview = viewModel::openReview,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 2.dp),
                     )
                 }
                 if (update.showBanner) {
@@ -269,6 +249,7 @@ internal fun EntryBrowserScreen(
         }
     }
 
+    state.conflictReview?.let { ConflictSheet(it, viewModel) }
     UpdateSheets(
         state = update,
         viewModel = updateViewModel,
@@ -361,7 +342,7 @@ private fun EntryList(
     onToggleDir: (String) -> Unit,
     onEntryClick: (PassEntry) -> Unit,
 ) {
-    Box(modifier = Modifier.alpha(if (state.syncing) 0.45f else 1f)) {
+    Box(modifier = Modifier.alpha(if (state.refreshing) 0.45f else 1f)) {
         when {
             state.entries.isEmpty() && state.searchQuery.isNotEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -376,7 +357,7 @@ private fun EntryList(
                     collapsedDirs = state.collapsedDirs,
                     onToggleDir = onToggleDir,
                     onEntryClick = onEntryClick,
-                    enabled = !state.syncing,
+                    enabled = !state.refreshing,
                 )
             }
 
@@ -385,23 +366,50 @@ private fun EntryList(
                     entries = state.entries,
                     selectedPath = state.selectedPath,
                     onEntryClick = onEntryClick,
-                    enabled = !state.syncing,
+                    enabled = !state.refreshing,
                 )
             }
         }
     }
 }
 
-private fun syncAge(
-    lastSync: Instant,
-    now: Instant,
-): String {
-    val minutes = Duration.between(lastSync, now).toMinutes()
-    return when {
-        minutes < 1 -> "just now"
-        minutes < 60 -> "${minutes}m ago"
-        minutes < 1440 -> "${minutes / 60}h ago"
-        else -> "${minutes / 1440}d ago"
+private fun SyncTone.color(): Color =
+    when (this) {
+        SyncTone.ACCENT -> PassColorsDark.Accent
+        SyncTone.DIM -> PassColorsDark.TextDim
+        SyncTone.WARNING -> PassColorsDark.Warning
+        SyncTone.DANGER -> PassColorsDark.Danger
+    }
+
+@Composable
+private fun SyncProblemBanner(
+    problem: SyncProblem,
+    sshKey: String?,
+    onShareKey: (String) -> Unit,
+    onRetry: () -> Unit,
+    onReview: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PassBanner(borderColor = PassColorsDark.Danger, modifier = modifier) {
+        PassBannerRow(problem.title, tone = PassColorsDark.Danger, sub = problem.reason, maxLines = 2) {
+            for (action in problem.actions) {
+                when (action) {
+                    SyncProblemAction.SHARE_KEY -> {
+                        if (sshKey != null) {
+                            PassSmallButton("share key", PassColorsDark.TextDim, ghost = true) { onShareKey(sshKey) }
+                        }
+                    }
+
+                    SyncProblemAction.RETRY -> {
+                        PassSmallButton("retry", PassColorsDark.Accent, onClick = onRetry)
+                    }
+
+                    SyncProblemAction.REVIEW -> {
+                        PassSmallButton("review", PassColorsDark.Danger, onClick = onReview)
+                    }
+                }
+            }
+        }
     }
 }
 

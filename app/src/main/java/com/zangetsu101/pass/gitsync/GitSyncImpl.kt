@@ -46,7 +46,7 @@ import org.eclipse.jgit.transport.SshTransport
 import org.eclipse.jgit.transport.sshd.ServerKeyDatabase
 import org.eclipse.jgit.transport.sshd.SshdSessionFactory
 import org.eclipse.jgit.treewalk.CanonicalTreeParser
-import org.eclipse.jgit.treewalk.TreeWalk
+import org.eclipse.jgit.treewalk.EmptyTreeIterator
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -129,7 +129,7 @@ class GitSyncImpl
 
         override suspend fun sync(): SyncResult =
             withRepositoryLock {
-                state.update { it.copy(command = GitCommand(GitOperation.FETCH), error = null, result = null) }
+                state.update { it.copy(syncing = true, command = GitCommand(GitOperation.FETCH), error = null, outcome = null) }
                 try {
                     openRepo(repository.directory()).use { git ->
                         try {
@@ -149,7 +149,7 @@ class GitSyncImpl
                     state.update { it.copy(error = error) }
                     throw error
                 } finally {
-                    state.update { it.copy(command = null) }
+                    state.update { it.copy(syncing = false, command = null) }
                 }
             }
 
@@ -198,9 +198,9 @@ class GitSyncImpl
                             .map { it.oldPath }
                             .filter { it.endsWith(".gpg") },
                     pushedCommits = pushedCommits,
-                    lastSyncTime = lastSync,
+                    time = lastSync,
                 )
-            state.update { it.copy(result = result) }
+            state.update { it.copy(outcome = result) }
             return result
         }
 
@@ -228,9 +228,9 @@ class GitSyncImpl
             head: ObjectId,
             upstream: ObjectId,
         ): SyncError.Conflict? {
-            val localPaths = commitsBetween(git, upstream, head).flatMap { entryPaths(git, it) }
+            val localPaths = commitsBetween(git, upstream, head).flatMap { entryChanges(git, it) }.map { it.path }
             if (localPaths.isEmpty()) return null
-            val remotePaths = commitsBetween(git, head, upstream).flatMap { entryPaths(git, it) }
+            val remotePaths = commitsBetween(git, head, upstream).flatMap { entryChanges(git, it) }.map { it.path }
             val paths = localPaths.intersect(remotePaths.toSet()).sorted()
             return if (paths.isEmpty()) null else SyncError.Conflict(paths)
         }
@@ -240,21 +240,22 @@ class GitSyncImpl
                 openRepo(repository.directory()).use { git ->
                     val current = readStatus(git)
                     if (
-                        state.value.error !is SyncError.Conflict || current != expected || current.upstreamCommit == null ||
+                        state.value.error !is SyncError.Conflict || current != expected || current.tracked == null ||
                         current.unpushed.isEmpty() || git.repository.repositoryState != RepositoryState.SAFE ||
                         !git.status().call().isClean
                     ) {
-                        throw SyncError.DiscardRejected()
+                        throw SyncError.DiscardRejected
                     }
                     withContext(NonCancellable) {
                         git
                             .reset()
                             .setMode(ResetType.HARD)
-                            .setRef(current.upstreamCommit)
+                            .setRef(current.tracked.commit)
                             .call()
                         state.value =
                             SyncState(
-                                status = SyncStatus(current.lastSyncTime, current.upstreamCommit, current.upstreamCommit),
+                                status = current.copy(localCommit = current.tracked.commit, unpushed = emptyList()),
+                                outcome = UnpushedCommitsDiscarded(now()),
                             )
                     }
                 }
@@ -266,7 +267,7 @@ class GitSyncImpl
             upstream: ObjectId,
         ) {
             if (git.repository.repositoryState != RepositoryState.SAFE || !git.status().call().isClean) {
-                throw SyncError.WorkingCopyDirty()
+                throw SyncError.WorkingCopyDirty
             }
             try {
                 val result = git.rebase().setUpstream(upstream).call()
@@ -299,22 +300,22 @@ class GitSyncImpl
         private fun syncStepError(
             failure: Exception,
             command: GitCommand,
-        ): SyncError {
-            if (failure is SyncError) return failure
+        ): SyncError.SyncFailure {
+            if (failure is SyncError.SyncFailure) return failure
             knownRemoteErrorOrNull(failure)?.let { return it }
             Log.w("GitSync", "$command failed", failure)
             return SyncError.CommandFailed(command)
         }
 
-        private fun knownRemoteErrorOrNull(failure: Exception): SyncError? {
+        private fun knownRemoteErrorOrNull(failure: Exception): SyncError.SyncFailure? {
             val causes = generateSequence<Throwable>(failure) { it.cause }
             // JGit wraps this cause in InvalidRemoteException for a clone or a fetch, and in TransportException for a push.
-            if (causes.any { it is NoRemoteRepositoryException }) return SyncError.RemoteNotFound()
+            if (causes.any { it is NoRemoteRepositoryException }) return SyncError.RemoteNotFound
             if (failure !is TransportException) return null
-            if (causes.any(::isNetworkFailure)) return SyncError.RemoteUnreachable()
+            if (causes.any(::isNetworkFailure)) return SyncError.RemoteUnreachable
             val message = failure.message.orEmpty()
             val authFailed = message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true)
-            return if (authFailed) SyncError.AuthFailure() else null
+            return if (authFailed) SyncError.AuthFailure else null
         }
 
         /** MINA SSHD throws [UnresolvedAddressException] when a host name has no address, as on a device with no network. */
@@ -350,32 +351,20 @@ class GitSyncImpl
         private suspend fun readStatus(git: Git): SyncStatus {
             val repo = git.repository
             val head = repo.resolve(Constants.HEAD)
-            val upstream = repo.resolve(remoteBranch(git).trackingRef)
+            val remote = remoteBranch(git)
+            val upstream = repo.resolve(remote.trackingRef)
             val lastSync =
                 state.value.status.lastSyncTime
                     ?: appPreferences.lastSyncEpochMs
                         .first()
                         ?.let(Instant::ofEpochMilli)
             if (head == null || upstream == null) return SyncStatus(lastSync, head?.name)
-            val unpushed =
-                commitsBetween(git, upstream, head).map { commit ->
-                    UnpushedCommit(commit.fullMessage.trimEnd(), entryPaths(git, commit))
-                }
-            val base = if (unpushed.isEmpty()) null else mergeBase(repo, head, upstream)
-            val paths =
-                base?.let { diffEntries(git, it, head) }.orEmpty().mapNotNull { change ->
-                    val deleted = change.changeType == DiffEntry.ChangeType.DELETE
-                    val path = if (deleted) change.oldPath else change.newPath
-                    if (!path.endsWith(".gpg")) return@mapNotNull null
-                    val action =
-                        when (change.changeType) {
-                            DiffEntry.ChangeType.ADD -> EntryChangeAction.ADDED
-                            DiffEntry.ChangeType.DELETE -> EntryChangeAction.DELETED
-                            else -> EntryChangeAction.EDITED
-                        }
-                    EntryChange(path.removeSuffix(".gpg"), action)
-                }
-            return SyncStatus(lastSync, head.name, upstream.name, unpushed, paths)
+            return SyncStatus(
+                lastSyncTime = lastSync,
+                localCommit = head.name,
+                tracked = TrackedBranch(localName = repo.branch, trackingName = remote.trackingName, commit = upstream.name),
+                unpushed = commitsBetween(git, upstream, head).map { UnpushedCommit(entryChanges(git, it)) },
+            )
         }
 
         private fun mergeBase(
@@ -404,26 +393,21 @@ class GitSyncImpl
                 .toList()
         }
 
-        private fun entryPaths(
+        private fun entryChanges(
             git: Git,
             commit: RevCommit,
-        ): List<String> {
-            val paths =
-                if (commit.parentCount == 0) {
-                    TreeWalk(git.repository).use { walk ->
-                        walk.addTree(commit.tree)
-                        walk.isRecursive = true
-                        buildList { while (walk.next()) add(walk.pathString) }
-                    }
-                } else {
-                    diffEntries(git, commit.getParent(0), commit).flatMap { listOf(it.oldPath, it.newPath) }
-                }
-            return paths
-                .filter { it.endsWith(".gpg") }
-                .distinct()
-                .sorted()
-                .map { it.removeSuffix(".gpg") }
-        }
+        ): List<EntryChange> =
+            diffEntries(git, commit.parents.firstOrNull(), commit)
+                .mapNotNull { change ->
+                    val action =
+                        when (change.changeType) {
+                            DiffEntry.ChangeType.ADD -> EntryChangeAction.ADDED
+                            DiffEntry.ChangeType.DELETE -> EntryChangeAction.DELETED
+                            else -> EntryChangeAction.EDITED
+                        }
+                    val path = if (action == EntryChangeAction.DELETED) change.oldPath else change.newPath
+                    if (path.endsWith(".gpg")) EntryChange(path.removeSuffix(".gpg"), action) else null
+                }.sortedBy { it.path }
 
         override suspend fun commitEdit(
             path: String,
@@ -431,7 +415,7 @@ class GitSyncImpl
             prepare: (root: File, originalCiphertext: ByteArray) -> EncryptedEdit,
         ): FileCommitInfo =
             commitEntry(path, insert = false, message) { root, original ->
-                EntryChange.Write(prepare(root, checkNotNull(original)))
+                FileChange.Write(prepare(root, checkNotNull(original)))
             }
 
         override suspend fun commitInsert(
@@ -440,7 +424,7 @@ class GitSyncImpl
             prepare: (root: File, originalCiphertext: ByteArray?) -> EncryptedEdit,
         ): FileCommitInfo =
             commitEntry(path, insert = true, message) { root, original ->
-                EntryChange.Write(prepare(root, original))
+                FileChange.Write(prepare(root, original))
             }
 
         override suspend fun commitDelete(
@@ -449,29 +433,29 @@ class GitSyncImpl
             prepare: (originalCiphertext: ByteArray) -> PersonIdent,
         ): FileCommitInfo =
             commitEntry(path, insert = false, message) { _, original ->
-                EntryChange.Delete(prepare(checkNotNull(original)))
+                FileChange.Delete(prepare(checkNotNull(original)))
             }
 
-        private sealed interface EntryChange {
+        private sealed interface FileChange {
             val author: PersonIdent
 
             class Write(
                 override val author: PersonIdent,
                 val ciphertext: ByteArray,
-            ) : EntryChange {
+            ) : FileChange {
                 constructor(edit: EncryptedEdit) : this(edit.author, edit.ciphertext)
             }
 
             class Delete(
                 override val author: PersonIdent,
-            ) : EntryChange
+            ) : FileChange
         }
 
         private suspend fun commitEntry(
             path: String,
             insert: Boolean,
             message: String,
-            prepare: (root: File, originalCiphertext: ByteArray?) -> EntryChange,
+            prepare: (root: File, originalCiphertext: ByteArray?) -> FileChange,
         ): FileCommitInfo =
             withRepositoryLock {
                 val root = repository.directory().canonicalFile
@@ -500,12 +484,12 @@ class GitSyncImpl
                         val commit =
                             try {
                                 when (change) {
-                                    is EntryChange.Delete -> {
+                                    is FileChange.Delete -> {
                                         git.rm().addFilepattern(path).call()
                                         check(!file.exists()) { "could not remove entry file" }
                                     }
 
-                                    is EntryChange.Write -> {
+                                    is FileChange.Write -> {
                                         Files.createDirectories(file.parentFile!!.toPath())
                                         replaceFile(file, change.ciphertext)
                                         // JGit setOnly needs a new file in the index. It excludes other staged files.
@@ -524,11 +508,11 @@ class GitSyncImpl
                                 val after = git.repository.resolve(Constants.HEAD)
                                 val expectedBlob =
                                     when (change) {
-                                        is EntryChange.Delete -> {
+                                        is FileChange.Delete -> {
                                             null
                                         }
 
-                                        is EntryChange.Write -> {
+                                        is FileChange.Write -> {
                                             ObjectInserter.Formatter().use { it.idFor(Constants.OBJ_BLOB, change.ciphertext) }
                                         }
                                     }
@@ -542,7 +526,7 @@ class GitSyncImpl
                                             removeIndexEntry(git.repository, path)
                                             missingFolders.forEach { Files.deleteIfExists(it.toPath()) }
                                         } else {
-                                            if (change is EntryChange.Delete) Files.createDirectories(file.parentFile!!.toPath())
+                                            if (change is FileChange.Delete) Files.createDirectories(file.parentFile!!.toPath())
                                             replaceFile(file, original)
                                             restoreIndexEntry(git.repository, checkNotNull(indexEntry))
                                         }
@@ -552,7 +536,7 @@ class GitSyncImpl
                                     throw failure
                                 }
                             }
-                        state.update { it.copy(error = it.error as? SyncError.Conflict, result = null) }
+                        state.update { it.copy(error = it.error as? SyncError.Conflict, outcome = null) }
                         publishStatus(git)
                         FileCommitInfo(commit.name.take(7), Instant.ofEpochSecond(commit.commitTime.toLong()))
                     }
@@ -563,13 +547,16 @@ class GitSyncImpl
             withRepositoryLock {
                 openRepo(repository.directory()).use { git ->
                     val remote = remoteBranch(git)
-                    if (git.repository.resolve(remote.trackingRef) == git.repository.resolve(Constants.HEAD)) return@use
+                    val head = git.repository.resolve(Constants.HEAD)
+                    val upstream = git.repository.resolve(remote.trackingRef)
+                    if (upstream == head) return@use
+                    val pushedCommits = if (upstream == null) git.log().call().count() else commitsBetween(git, upstream, head).size
 
                     state.update { it.copy(command = remote.pushCommand) }
                     try {
                         pushBranch(git, remote, remoteSshKey(git, remote)?.let(::makeSshCallback))
-                        recordSyncTime()
-                        state.update { it.copy(error = null) }
+                        val result = SyncResult(emptyList(), emptyList(), pushedCommits, recordSyncTime())
+                        state.update { it.copy(error = null, outcome = result) }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -626,7 +613,7 @@ class GitSyncImpl
                     // JGit reports "push not permitted" when the remote allows a fetch but refuses receive-pack,
                     // for example for a read-only deploy key on GitHub.
                     val rejected = PUSH_REJECTED_HINTS.any { failure.message.orEmpty().contains(it, ignoreCase = true) }
-                    throw if (rejected) SyncError.PushRejected() else failure
+                    throw if (rejected) SyncError.PushRejected else failure
                 }
             val statuses = updates.map { it.status }
             val remoteAheadStatuses = setOf(RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD, RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED)
@@ -764,15 +751,17 @@ class GitSyncImpl
 
         private fun diffEntries(
             git: Git,
-            before: ObjectId,
+            before: ObjectId?,
             after: ObjectId,
         ): List<DiffEntry> {
             if (before == after) return emptyList()
             val reader = git.repository.newObjectReader()
             return try {
                 val oldTree =
-                    CanonicalTreeParser().apply {
-                        reset(reader, git.repository.parseCommit(before).tree)
+                    if (before == null) {
+                        EmptyTreeIterator()
+                    } else {
+                        CanonicalTreeParser().apply { reset(reader, git.repository.parseCommit(before).tree) }
                     }
                 val newTree =
                     CanonicalTreeParser().apply {

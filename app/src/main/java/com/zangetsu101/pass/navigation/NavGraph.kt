@@ -30,8 +30,6 @@ import com.zangetsu101.pass.session.SessionStartScreen
 import com.zangetsu101.pass.session.SessionStartViewModel
 import com.zangetsu101.pass.settings.SettingsScreen
 import com.zangetsu101.pass.settings.SettingsViewModel
-import com.zangetsu101.pass.syncpanel.SyncPanelScreen
-import com.zangetsu101.pass.syncpanel.SyncPanelViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
@@ -64,8 +62,6 @@ import kotlin.time.Duration.Companion.milliseconds
 @Serializable data class NewEntry(
     val initialPath: String,
 ) : NavKey
-
-@Serializable data object SyncPanel : NavKey
 
 @Serializable data object Settings : NavKey
 
@@ -162,7 +158,6 @@ fun PassAndroidNavHost(
                         onOpenEntry = { entry -> backStack.add(navVm.detailDestination(entry.path)) },
                         onNewEntry = { backStack.add(NewEntry(it)) },
                         onOpenSettings = { backStack.add(Settings) },
-                        onOpenSyncPanel = { backStack.add(SyncPanel) },
                         addedPath = addedPath,
                         onAddedPathHandled = { addedPath = null },
                     )
@@ -195,11 +190,6 @@ fun PassAndroidNavHost(
                             }
                         },
                     )
-                }
-
-                entry<SyncPanel> {
-                    val vm: SyncPanelViewModel = hiltViewModel()
-                    SyncPanelScreen(vm, onBack = { backStack.removeLastOrNull() })
                 }
 
                 entry<Settings> {

@@ -4,7 +4,7 @@ The Android client writes a login edit as an encrypted file, commits the
 selected path with the imported key's first UID, and pushes from the app's
 background scope. The local commit is the save boundary. The entry detail can
 show the saved content immediately, and a failed push leaves the commit
-available for the manual sync recovery flow. A pending commit exists only
+available for the next manual sync. A pending commit exists only
 in the clone until GitHub accepts it. The backup policy in
 [ADR 0002](0002-threat-model.md) still applies.
 
@@ -24,5 +24,5 @@ Manual sync fetches the tracked branch, rebases unpushed commits if the remote
 advanced, then pushes. This keeps local edits when the two histories changed
 different entries. When both histories change the same encrypted entry, sync
 cannot combine the ciphertexts safely. Sync keeps the local commits and
-reports the conflict. The recovery panel shows the changes that the reset will remove.
-The user can review these changes before they confirm the reset.
+reports the conflict. The conflict sheet of the entry browser lists the unpushed commits that the
+reset will remove. The user can review them before they confirm the reset.
