@@ -30,8 +30,12 @@ elif args == ['shell', 'dumpsys', 'fingerprint']:
         print('Diagnostic text\n{"prints":[{"id":0,"count":%d},{"id":10,"count":3}]}' % count)
 elif args[:3] == ['shell', 'getprop', 'ro.kernel.qemu']:
     print(1)
+elif args == ['shell', 'dumpsys', 'window', 'policy']:
+    dismissals = (root / 'calls').read_text().count('shell wm dismiss-keyguard')
+    needed = {'lock-screen-stays-once': 2, 'lock-screen-stays': 1000}.get(mode, 1)
+    print('    KeyguardServiceDelegate\n      showing=%s' % str(dismissals < needed).lower())
 elif args[:3] == ['shell', 'locksettings', 'verify']:
-    sys.exit(0 if (mode in ('fresh', 'enrollment-fails', 'no-enrollment', 'delayed-console', 'sensor-stuck-once', 'sensor-stuck') and '--old' not in args) or (mode == 'existing-pin' and '--old' in args) else 1)
+    sys.exit(0 if (mode in ('fresh', 'enrollment-fails', 'no-enrollment', 'delayed-console', 'sensor-stuck-once', 'sensor-stuck', 'lock-screen-stays-once', 'lock-screen-stays') and '--old' not in args) or (mode == 'existing-pin' and '--old' in args) else 1)
 '''
 
 MAESTRO = r'''#!/usr/bin/env python3
@@ -110,6 +114,18 @@ class DeviceSetupTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('set-pin', calls)
         self.assertIn('maestro', calls)
+
+    def test_pin_is_set_only_after_the_lock_screen_goes_away(self):
+        result, calls, _ = self.run_setup('lock-screen-stays-once')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before_pin = calls.split('locksettings set-pin')[0]
+        self.assertEqual(before_pin.count('shell wm dismiss-keyguard'), 2)
+
+    def test_pin_is_not_set_when_the_lock_screen_stays(self):
+        result, calls, _ = self.run_setup('lock-screen-stays')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('The lock screen did not go away', result.stderr)
+        self.assertNotIn('set-pin', calls)
 
     def test_enrollment_failure_propagates(self):
         result, calls, _ = self.run_setup('enrollment-fails')

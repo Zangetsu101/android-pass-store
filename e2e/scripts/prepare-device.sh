@@ -16,6 +16,22 @@ fingerprint_count() {
   ' build/e2e/fingerprint-state.txt
 }
 
+# A PIN makes the lock screen secure, and then it covers Settings. Right after a
+# boot, Android can ignore the dismiss command, so send it until it works.
+dismiss_lock_screen() {
+  local try policy
+  for ((try=0; try<30; try++)); do
+    adb shell wm dismiss-keyguard
+    sleep 1
+    policy=$(adb shell dumpsys window policy)
+    if grep -A1 KeyguardServiceDelegate <<< "$policy" | grep -q showing=false; then
+      return
+    fi
+  done
+  echo "The lock screen did not go away." >&2
+  return 1
+}
+
 count=$(fingerprint_count)
 if (( count > 0 )); then
   echo "Fingerprint already enrolled; leaving device credentials unchanged."
@@ -28,6 +44,7 @@ fi
 if adb shell locksettings verify --old 1234 --user "$user_id" > build/e2e/lock-check.log 2>&1; then
   :
 elif adb shell locksettings verify --user "$user_id" >> build/e2e/lock-check.log 2>&1; then
+  dismiss_lock_screen
   adb shell locksettings set-pin --user "$user_id" 1234
 else
   echo "Enroll a fingerprint manually, or use a test emulator with PIN 1234. Existing credentials were preserved." >&2
