@@ -30,8 +30,19 @@ elif args == ['shell', 'dumpsys', 'fingerprint']:
         print('Diagnostic text\n{"prints":[{"id":0,"count":%d},{"id":10,"count":3}]}' % count)
 elif args[:3] == ['shell', 'getprop', 'ro.kernel.qemu']:
     print(1)
+elif args == ['shell', 'dumpsys', 'window', 'windows']:
+    if mode == 'error-dialog' and 'CLOSE_SYSTEM_DIALOGS' not in (root / 'calls').read_text():
+        print('Window{1 u0 Application Not Responding: com.android.systemui}')
+elif args == ['shell', 'dumpsys', 'window', 'policy']:
+    calls = (root / 'calls').read_text()
+    locked = {
+        'lock-screen-stays-once': calls.count('shell wm dismiss-keyguard') < 2,
+        'lock-screen-stays': True,
+        'locks-after-pin': 'set-pin' in calls and 'locksettings clear' not in calls,
+    }.get(mode, False)
+    print('    KeyguardServiceDelegate\n      showing=%s' % str(locked).lower())
 elif args[:3] == ['shell', 'locksettings', 'verify']:
-    sys.exit(0 if (mode in ('fresh', 'enrollment-fails', 'no-enrollment', 'delayed-console', 'sensor-stuck-once', 'sensor-stuck') and '--old' not in args) or (mode == 'existing-pin' and '--old' in args) else 1)
+    sys.exit(0 if (mode in ('fresh', 'enrollment-fails', 'no-enrollment', 'delayed-console', 'sensor-stuck-once', 'sensor-stuck', 'lock-screen-stays-once', 'lock-screen-stays', 'error-dialog', 'locks-after-pin') and '--old' not in args) or (mode == 'existing-pin' and '--old' in args) else 1)
 '''
 
 MAESTRO = r'''#!/usr/bin/env python3
@@ -111,6 +122,18 @@ class DeviceSetupTest(unittest.TestCase):
         self.assertNotIn('set-pin', calls)
         self.assertIn('maestro', calls)
 
+    def test_pin_is_set_only_after_the_lock_screen_goes_away(self):
+        result, calls, _ = self.run_setup('lock-screen-stays-once')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before_pin = calls.split('locksettings set-pin')[0]
+        self.assertEqual(before_pin.count('shell wm dismiss-keyguard'), 2)
+
+    def test_pin_is_not_set_when_the_lock_screen_stays(self):
+        result, calls, _ = self.run_setup('lock-screen-stays')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('The lock screen or an error dialog did not go away', result.stderr)
+        self.assertNotIn('set-pin', calls)
+
     def test_enrollment_failure_propagates(self):
         result, calls, _ = self.run_setup('enrollment-fails')
         self.assertNotEqual(result.returncode, 0)
@@ -144,6 +167,23 @@ class DeviceSetupTest(unittest.TestCase):
         self.assertIn('--no-reinstall-driver', discovery[1])
         self.assertEqual(calls.count('shell am force-stop com.android.settings'), 2)
         self.assertEqual(calls.count('shell am start -a android.settings.FINGERPRINT_ENROLL'), 2)
+
+    def test_error_dialog_is_closed_before_the_pin_is_set(self):
+        result, calls, _ = self.run_setup('error-dialog')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('CLOSE_SYSTEM_DIALOGS', calls.split('locksettings set-pin')[0])
+
+    def test_device_that_locks_after_the_pin_is_unlocked_before_settings_opens(self):
+        result, calls, _ = self.run_setup('locks-after-pin')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        steps = [call for call in calls.splitlines()
+                 if any(name in call for name in ('set-pin', 'locksettings clear', 'FINGERPRINT_ENROLL'))]
+        self.assertEqual(steps, [
+            'shell locksettings set-pin --user 0 1234',
+            'shell locksettings clear --user 0 --old 1234',
+            'shell locksettings set-pin --user 0 1234',
+            'shell am start -a android.settings.FINGERPRINT_ENROLL',
+        ])
 
     def test_sensor_discovery_fails_after_three_attempts(self):
         result, calls, maestro_args = self.run_setup('sensor-stuck')
