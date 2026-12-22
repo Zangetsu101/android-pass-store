@@ -49,12 +49,17 @@ import org.eclipse.jgit.treewalk.CanonicalTreeParser
 import org.eclipse.jgit.treewalk.TreeWalk
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
+import java.net.UnknownHostException
+import java.nio.channels.UnresolvedAddressException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.Security
 import java.time.Clock
 import java.time.Instant
+import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -64,8 +69,6 @@ private val GITHUB_HOST_FINGERPRINTS =
         "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM", // ecdsa-nistp256
         "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s", // rsa
     )
-
-private const val PUSH_REJECTED_MESSAGE = "the remote rejected the push. check that your ssh key has write access and try again."
 
 private val PUSH_REJECTED_HINTS = listOf("write access", "read only", "push not permitted")
 
@@ -119,18 +122,22 @@ class GitSyncImpl
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    throw remoteError(e) ?: SyncError.CloneFailure(e)
+                    throw knownRemoteErrorOrNull(e) ?: SyncError.CloneFailure(e)
                 }
             }
         }
 
         override suspend fun sync(): SyncResult =
             withRepositoryLock {
-                state.update { it.copy(command = "git fetch", error = null, completed = false) }
+                state.update { it.copy(command = GitCommand(GitOperation.FETCH), error = null, result = null) }
                 try {
                     openRepo(repository.directory()).use { git ->
                         try {
                             syncRepository(git)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            throw conflictWithLastFetch(git) ?: failure
                         } finally {
                             withContext(NonCancellable) { publishStatus(git) }
                         }
@@ -138,8 +145,8 @@ class GitSyncImpl
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    val error = syncStepError(failure, state.value.command ?: "sync")
-                    state.update { it.copy(error = error, completed = false) }
+                    val error = syncStepError(failure, state.value.command ?: GitCommand(GitOperation.FETCH))
+                    state.update { it.copy(error = error) }
                     throw error
                 } finally {
                     state.update { it.copy(command = null) }
@@ -150,8 +157,8 @@ class GitSyncImpl
             val repo = git.repository
             val before = requireNotNull(repo.resolve(Constants.HEAD))
             val remote = remoteBranch(git)
+            state.update { it.copy(command = GitCommand(GitOperation.FETCH, remote.name)) }
             val callback = remoteSshKey(git, remote)?.let(::makeSshCallback)
-            state.update { it.copy(command = "git fetch ${remote.name}") }
             val fetch =
                 git
                     .fetch()
@@ -163,48 +170,70 @@ class GitSyncImpl
 
             val upstream =
                 repo.resolve(remote.trackingRef)
-                    ?: throw SyncError.RecoveryFailure("the tracked branch is missing. check the remote branch.")
+                    ?: throw SyncError.BranchMissing(remote.trackingName)
             if (before != upstream) {
                 val base =
                     mergeBase(repo, before, upstream)
-                        ?: throw SyncError.RecoveryFailure("the remote replaced its history. check the remote branch before syncing.")
+                        ?: throw SyncError.UnrelatedHistories(remote.trackingName)
                 if (base != upstream) {
-                    if (base != before) {
-                        val localPaths = commitsBetween(git, upstream, before).flatMap { entryPaths(git, it) }.toSet()
-                        val remotePaths = commitsBetween(git, before, upstream).flatMap { entryPaths(git, it) }.toSet()
-                        val conflicts = localPaths.intersect(remotePaths).sorted()
-                        if (conflicts.isNotEmpty()) throw SyncError.Conflict(conflicts)
-                    }
-                    state.update { it.copy(command = "git rebase ${remote.trackingRef.removePrefix(Constants.R_REMOTES)}") }
+                    conflictBetween(git, before, upstream)?.let { throw it }
+                    state.update { it.copy(command = GitCommand(GitOperation.REBASE, remote.trackingName)) }
                     rebase(git, upstream)
                 }
             }
             val after = repo.resolve(Constants.HEAD)
-            if (after != upstream) {
-                state.update { it.copy(command = "git push ${remote.name}") }
+            val pushedCommits = commitsBetween(git, upstream, after).size
+            if (pushedCommits > 0) {
+                state.update { it.copy(command = remote.pushCommand) }
                 pushBranch(git, remote, callback)
             }
             val lastSync = recordSyncTime()
             val diff = diffEntries(git, before, after)
-            state.update { it.copy(completed = true) }
-            return SyncResult(
-                newEntries = diff.map { it.newPath }.filter { it.endsWith(".gpg") },
-                removedEntries =
-                    diff
-                        .filter { it.changeType == DiffEntry.ChangeType.DELETE }
-                        .map { it.oldPath }
-                        .filter { it.endsWith(".gpg") },
-                lastSyncTime = lastSync,
-            )
+            val result =
+                SyncResult(
+                    newEntries = diff.map { it.newPath }.filter { it.endsWith(".gpg") },
+                    removedEntries =
+                        diff
+                            .filter { it.changeType == DiffEntry.ChangeType.DELETE }
+                            .map { it.oldPath }
+                            .filter { it.endsWith(".gpg") },
+                    pushedCommits = pushedCommits,
+                    lastSyncTime = lastSync,
+                )
+            state.update { it.copy(result = result) }
+            return result
         }
 
         override suspend fun syncStatus(): SyncStatus =
             withRepositoryLock {
                 val root = repository.directory()
-                val status = if (File(root, ".git").exists()) openRepo(root).use { readStatus(it) } else SyncStatus()
-                state.update { it.copy(status = status) }
+                val (status, conflict) =
+                    if (File(root, ".git").exists()) {
+                        openRepo(root).use { readStatus(it) to conflictWithLastFetch(it) }
+                    } else {
+                        SyncStatus() to null
+                    }
+                state.update { it.copy(status = status, error = it.error ?: conflict) }
                 status
             }
+
+        private fun conflictWithLastFetch(git: Git): SyncError.Conflict? {
+            val head = git.repository.resolve(Constants.HEAD) ?: return null
+            val upstream = git.repository.resolve(remoteBranch(git).trackingRef) ?: return null
+            return if (mergeBase(git.repository, head, upstream) == null) null else conflictBetween(git, head, upstream)
+        }
+
+        private fun conflictBetween(
+            git: Git,
+            head: ObjectId,
+            upstream: ObjectId,
+        ): SyncError.Conflict? {
+            val localPaths = commitsBetween(git, upstream, head).flatMap { entryPaths(git, it) }
+            if (localPaths.isEmpty()) return null
+            val remotePaths = commitsBetween(git, head, upstream).flatMap { entryPaths(git, it) }
+            val paths = localPaths.intersect(remotePaths.toSet()).sorted()
+            return if (paths.isEmpty()) null else SyncError.Conflict(paths)
+        }
 
         override suspend fun discardUnpushed(expected: SyncStatus) {
             withRepositoryLock {
@@ -215,7 +244,7 @@ class GitSyncImpl
                         current.unpushed.isEmpty() || git.repository.repositoryState != RepositoryState.SAFE ||
                         !git.status().call().isClean
                     ) {
-                        throw SyncError.RecoveryFailure("the working copy changed. return home and sync again before discarding.")
+                        throw SyncError.DiscardRejected()
                     }
                     withContext(NonCancellable) {
                         git
@@ -232,15 +261,12 @@ class GitSyncImpl
             }
         }
 
-        /** Keeps a Conflict, so that the user can still discard the unpushed commits. */
-        private fun SyncError?.keptConflict(): SyncError.Conflict? = this as? SyncError.Conflict
-
         private fun rebase(
             git: Git,
             upstream: ObjectId,
         ) {
             if (git.repository.repositoryState != RepositoryState.SAFE || !git.status().call().isClean) {
-                throw SyncError.RecoveryFailure("the working copy has unfinished changes. resolve them before syncing.")
+                throw SyncError.WorkingCopyDirty()
             }
             try {
                 val result = git.rebase().setUpstream(upstream).call()
@@ -253,7 +279,7 @@ class GitSyncImpl
                             .map { it.removeSuffix(".gpg") }
                             .sorted()
                     if (conflicts.isNotEmpty()) throw SyncError.Conflict(conflicts)
-                    throw SyncError.RecoveryFailure("could not rebase the local changes (${result.status.name.lowercase()}).")
+                    error("The rebase stopped with ${result.status}")
                 }
             } finally {
                 if (git.repository.repositoryState.isRebasing) {
@@ -270,35 +296,31 @@ class GitSyncImpl
             }
         }
 
-        /** Only a push can be rejected for write access, so [clone] uses [remoteError] and not this function. */
         private fun syncStepError(
             failure: Exception,
-            command: String,
+            command: GitCommand,
         ): SyncError {
             if (failure is SyncError) return failure
-            val message = failure.message.orEmpty()
-            // JGit reports "push not permitted" when the remote allows a fetch but refuses receive-pack,
-            // for example for a read-only deploy key on GitHub.
-            if (failure is TransportException && PUSH_REJECTED_HINTS.any { message.contains(it, ignoreCase = true) }) {
-                return SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
-            }
-            return remoteError(failure) ?: SyncError.RecoveryFailure("$command failed. try syncing again.")
+            knownRemoteErrorOrNull(failure)?.let { return it }
+            Log.w("GitSync", "$command failed", failure)
+            return SyncError.CommandFailed(command)
         }
 
-        /** Returns null when the failure did not come from the remote. */
-        private fun remoteError(failure: Exception): SyncError? {
+        private fun knownRemoteErrorOrNull(failure: Exception): SyncError? {
+            val causes = generateSequence<Throwable>(failure) { it.cause }
             // JGit wraps this cause in InvalidRemoteException for a clone or a fetch, and in TransportException for a push.
-            if (generateSequence<Throwable>(failure) { it.cause }.any { it is NoRemoteRepositoryException }) {
-                return SyncError.RemoteNotFound()
-            }
+            if (causes.any { it is NoRemoteRepositoryException }) return SyncError.RemoteNotFound()
             if (failure !is TransportException) return null
+            if (causes.any(::isNetworkFailure)) return SyncError.RemoteUnreachable()
             val message = failure.message.orEmpty()
-            return if (message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true)) {
-                SyncError.AuthFailure()
-            } else {
-                SyncError.RemoteUnreachable()
-            }
+            val authFailed = message.contains("auth", ignoreCase = true) || message.contains("publickey", ignoreCase = true)
+            return if (authFailed) SyncError.AuthFailure() else null
         }
+
+        /** MINA SSHD throws [UnresolvedAddressException] when a host name has no address, as on a device with no network. */
+        private fun isNetworkFailure(cause: Throwable): Boolean =
+            cause is UnresolvedAddressException || cause is UnknownHostException || cause is SocketException ||
+                cause is InterruptedIOException || cause is TimeoutException
 
         /** The time from [clock], in the millisecond precision of the stored sync time. */
         private fun now(): Instant = Instant.ofEpochMilli(clock.millis())
@@ -530,9 +552,7 @@ class GitSyncImpl
                                     throw failure
                                 }
                             }
-                        state.update {
-                            it.copy(error = it.error.keptConflict(), completed = false)
-                        }
+                        state.update { it.copy(error = it.error as? SyncError.Conflict, result = null) }
                         publishStatus(git)
                         FileCommitInfo(commit.name.take(7), Instant.ofEpochSecond(commit.commitTime.toLong()))
                     }
@@ -545,8 +565,7 @@ class GitSyncImpl
                     val remote = remoteBranch(git)
                     if (git.repository.resolve(remote.trackingRef) == git.repository.resolve(Constants.HEAD)) return@use
 
-                    val command = "git push ${remote.name}"
-                    state.update { it.copy(command = command) }
+                    state.update { it.copy(command = remote.pushCommand) }
                     try {
                         pushBranch(git, remote, remoteSshKey(git, remote)?.let(::makeSshCallback))
                         recordSyncTime()
@@ -554,8 +573,9 @@ class GitSyncImpl
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
-                        val error = syncStepError(failure, command)
-                        state.update { it.copy(error = it.error.keptConflict() ?: error) }
+                        val error = syncStepError(failure, remote.pushCommand)
+                        val conflict = conflictWithLastFetch(git)
+                        state.update { it.copy(error = conflict ?: error) }
                         throw error
                     } finally {
                         withContext(NonCancellable) {
@@ -571,7 +591,9 @@ class GitSyncImpl
             val name: String,
             val destination: String,
         ) {
-            val trackingRef = "refs/remotes/$name/${destination.removePrefix("refs/heads/")}"
+            val trackingName = "$name/${destination.removePrefix(Constants.R_HEADS)}"
+            val pushCommand = GitCommand(GitOperation.PUSH, name)
+            val trackingRef = "${Constants.R_REMOTES}$trackingName"
         }
 
         private fun remoteBranch(git: Git): RemoteBranch {
@@ -597,13 +619,23 @@ class GitSyncImpl
                     .setRefSpecs(RefSpec("${git.repository.fullBranch}:${remote.destination}"))
                     .setTimeout(30)
             callback?.let(command::setTransportConfigCallback)
-            val updates = command.call().flatMap { it.remoteUpdates }
-            if (updates.isEmpty() ||
-                updates.any {
-                    it.status != RemoteRefUpdate.Status.OK && it.status != RemoteRefUpdate.Status.UP_TO_DATE
+            val updates =
+                try {
+                    command.call().flatMap { it.remoteUpdates }
+                } catch (failure: TransportException) {
+                    // JGit reports "push not permitted" when the remote allows a fetch but refuses receive-pack,
+                    // for example for a read-only deploy key on GitHub.
+                    val rejected = PUSH_REJECTED_HINTS.any { failure.message.orEmpty().contains(it, ignoreCase = true) }
+                    throw if (rejected) SyncError.PushRejected() else failure
                 }
-            ) {
-                throw SyncError.RecoveryFailure(PUSH_REJECTED_MESSAGE)
+            val statuses = updates.map { it.status }
+            val remoteAheadStatuses = setOf(RemoteRefUpdate.Status.REJECTED_NONFASTFORWARD, RemoteRefUpdate.Status.REJECTED_REMOTE_CHANGED)
+            if (statuses.any(remoteAheadStatuses::contains)) {
+                throw SyncError.RemoteAhead(remote.pushCommand)
+            }
+            val acceptedStatuses = setOf(RemoteRefUpdate.Status.OK, RemoteRefUpdate.Status.UP_TO_DATE)
+            check(statuses.isNotEmpty() && acceptedStatuses.containsAll(statuses)) {
+                "The remote did not take the push: ${updates.map { "${it.status} ${it.message.orEmpty()}" }}"
             }
         }
 

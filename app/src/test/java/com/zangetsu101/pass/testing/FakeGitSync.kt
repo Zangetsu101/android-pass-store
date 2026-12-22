@@ -43,7 +43,7 @@ internal class FakeGitSync(
     val commits: List<Commit> get() = recorded.toList()
     val messages: List<String> get() = recorded.map { it.message }
 
-    var syncAnswer: suspend () -> SyncResult = { SyncResult(emptyList(), emptyList(), Instant.EPOCH) }
+    var syncAnswer: suspend () -> SyncResult = { SyncResult(emptyList(), emptyList(), pushedCommits = 0, Instant.EPOCH) }
     var pushAnswer: suspend () -> Unit = {}
     var statusAnswer: suspend () -> SyncStatus = { SyncStatus() }
     var discardAnswer: suspend (expected: SyncStatus) -> Unit = {}
