@@ -81,8 +81,8 @@ class AutofillFillTest {
         val form = AutofillForm.Login(usernameId, passwordId, OtpFormFields(listOf(otpId)))
 
         assertEquals(
-            listOf(usernameId to "alice", passwordId to "s3cr3t", otpId to "282760"),
-            fillText(form, "s3cr3t\n$TOTP_LINE\n", epochSeconds = 0L),
+            listOf(usernameId to "alice", passwordId to "s3cr3t", otpId to "287082"),
+            fillText(form, "s3cr3t\n$RFC_TOTP_LINE\n", epochSeconds = 59L),
         )
     }
 
@@ -164,8 +164,8 @@ class AutofillFillTest {
         val otpId = nextId()
         val form = AutofillForm.Otp(OtpFormFields(listOf(otpId)))
 
-        assertEquals(listOf(otpId to "282760"), fillText(form, "s3cr3t\n$TOTP_LINE\n", epochSeconds = 0L))
-        assertEquals(listOf(otpId to "282760"), fillText(form, "$TOTP_LINE\n", epochSeconds = 0L))
+        assertEquals(listOf(otpId to "287082"), fillText(form, "s3cr3t\n$RFC_TOTP_LINE\n", epochSeconds = 59L))
+        assertEquals(listOf(otpId to "287082"), fillText(form, "$RFC_TOTP_LINE\n", epochSeconds = 59L))
     }
 
     @Test
@@ -177,12 +177,12 @@ class AutofillFillTest {
             listOf(
                 boxes[0] to "2",
                 boxes[1] to "8",
-                boxes[2] to "2",
-                boxes[3] to "7",
-                boxes[4] to "6",
-                boxes[5] to "0",
+                boxes[2] to "7",
+                boxes[3] to "0",
+                boxes[4] to "8",
+                boxes[5] to "2",
             ),
-            fillText(form, "$TOTP_LINE\n", epochSeconds = 0L),
+            fillText(form, "$RFC_TOTP_LINE\n", epochSeconds = 59L),
         )
     }
 
@@ -222,5 +222,6 @@ class AutofillFillTest {
 
     private companion object {
         const val TOTP_LINE = "otpauth://totp/Acme:alice?secret=JBSWY3DPEHPK3PXP"
+        const val RFC_TOTP_LINE = "otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
     }
 }

@@ -270,9 +270,13 @@ class AutofillHistoryTest {
         testScope.runTest {
             val googleOtp = entry("otp/google/alice")
             val loginFolderOtp = entry("otp/login/trap")
+            val coFolderOtp = entry("otp/co/trap")
+            val coUkFolderOtp = entry("otp/co-uk/trap")
+            val discordDashOtp = entry("otp/discord-com/alice")
             val discordOtp = entry("otp/discord/alice")
             val androidFolderOtp = entry("otp/android/trap")
-            val indexed = listOf(googleOtp, loginFolderOtp, discordOtp, androidFolderOtp)
+            val indexed =
+                listOf(googleOtp, loginFolderOtp, coFolderOtp, coUkFolderOtp, discordOtp, discordDashOtp, androidFolderOtp)
 
             assertEquals(
                 listOf(googleOtp),
@@ -287,7 +291,7 @@ class AutofillHistoryTest {
             )
 
             assertEquals(
-                listOf(discordOtp),
+                listOf(discordDashOtp, discordOtp),
                 history.suggestOtp(
                     fillTarget = "app:com.discord.android",
                     legacyFillTarget = "com.discord.android",

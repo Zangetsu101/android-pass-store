@@ -89,6 +89,18 @@ class AutofillFormTest {
             classifyForm(listOf(FormNode(camelId, htmlAttributes = listOf("type" to "text", "id" to "otpCode")))),
         )
 
+        val pairNameId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(pairNameId))),
+            classifyForm(listOf(FormNode(pairNameId, htmlAttributes = listOf("type" to "text", "name" to "verification_code")))),
+        )
+
+        val pairCamelId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(pairCamelId))),
+            classifyForm(listOf(FormNode(pairCamelId, htmlAttributes = listOf("type" to "text", "id" to "authCode")))),
+        )
+
         assertNull(
             classifyForm(listOf(FormNode(nextId(), htmlAttributes = listOf("type" to "text", "name" to "laptop")))),
         )
@@ -130,6 +142,17 @@ class AutofillFormTest {
     }
 
     @Test
+    fun `four single-char maxlength OTP nodes are kept in tree order as split-digit boxes`() {
+        val boxes = List(4) { nextId() }
+        val nodes =
+            boxes.map {
+                FormNode(it, autofillHints = listOf("one-time-code"), htmlAttributes = listOf("maxlength" to "1"))
+            }
+
+        assertEquals(AutofillForm.Otp(OtpFormFields(boxes)), classifyForm(nodes))
+    }
+
+    @Test
     fun `two non-single-char OTP nodes fall back to the first box`() {
         val first = nextId()
         val second = nextId()
@@ -161,20 +184,44 @@ class AutofillFormTest {
     }
 
     @Test
-    fun `a password field without an explicit OTP hint stays a login form`() {
+    fun `explicit login hints and non-OTP HTML input types are not overridden by OTP name heuristics`() {
+        val usernameId = nextId()
+        assertEquals(
+            AutofillForm.Login(usernameId = usernameId, passwordId = null),
+            classifyForm(
+                listOf(
+                    FormNode(
+                        usernameId,
+                        autofillHints = listOf(View.AUTOFILL_HINT_USERNAME),
+                        htmlAttributes = listOf("type" to "text", "name" to "otp_user"),
+                    ),
+                ),
+            ),
+        )
+
         val passwordId = nextId()
-        val form =
+        assertEquals(
+            AutofillForm.Login(usernameId = null, passwordId = passwordId),
             classifyForm(
                 listOf(
                     FormNode(
                         passwordId,
-                        autofillHints = listOf(View.AUTOFILL_HINT_PASSWORD),
                         htmlAttributes = listOf("type" to "password", "name" to "otp"),
                     ),
                 ),
-            )
+            ),
+        )
 
-        assertEquals(AutofillForm.Login(usernameId = null, passwordId = passwordId), form)
+        assertNull(
+            classifyForm(
+                listOf(
+                    FormNode(
+                        nextId(),
+                        htmlAttributes = listOf("type" to "hidden", "name" to "otp_token"),
+                    ),
+                ),
+            ),
+        )
     }
 
     @Test
@@ -215,6 +262,14 @@ class AutofillFormTest {
             AutofillForm.Card(CardFormFields(cardId, cvvId, null, null, null, null, null, null)),
             form,
         )
+    }
+
+    @Test
+    fun `a CVV-only form classifies as a card form`() {
+        val cvvId = nextId()
+        val form = classifyForm(listOf(FormNode(cvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE))))
+
+        assertEquals(AutofillForm.Card(CardFormFields(null, cvvId, null, null, null, null, null, null)), form)
     }
 
     @Test
