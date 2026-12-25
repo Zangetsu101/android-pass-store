@@ -74,7 +74,7 @@ class PassAndroidAutofillService : AutofillService() {
         val form = classifyForm(collectFormNodes(structure)) ?: return null
 
         return when (form) {
-            is AutofillForm.Card -> buildCardFillResponse(target.name, inlineSpecs, form)
+            is AutofillForm.Card -> buildCardFillResponse(target, inlineSpecs, form)
             is AutofillForm.Login -> buildLoginFillResponse(target, inlineSpecs, form)
             is AutofillForm.Otp -> buildOtpFillResponse(target, inlineSpecs, form)
         }
@@ -101,7 +101,7 @@ class PassAndroidAutofillService : AutofillService() {
                 indexedEntries = passStore.index.value,
             )
 
-        val datasets = buildLockedDatasets(target.storageKey, candidates, form, inlineSpecs)
+        val datasets = buildLockedDatasets(target, candidates, form, inlineSpecs)
 
         val createDataset =
             if (candidates.isEmpty()) {
@@ -118,7 +118,7 @@ class PassAndroidAutofillService : AutofillService() {
                                 .joinToString(".")
                         }
                     }
-                buildCreateDataset("$folder/", target.storageKey, form, inlineSpecs.firstOrNull())
+                buildCreateDataset("$folder/", target, form, inlineSpecs.firstOrNull())
             } else {
                 null
             }
@@ -151,7 +151,7 @@ class PassAndroidAutofillService : AutofillService() {
                 indexedEntries = indexedEntries,
             )
 
-        val datasets = buildLockedDatasets(target.storageKey, candidates, form, inlineSpecs)
+        val datasets = buildLockedDatasets(target, candidates, form, inlineSpecs)
         val searchDataset = buildSearchDataset(form, datasets.size, inlineSpecAt(inlineSpecs, datasets.size), target)
 
         return FillResponse
@@ -163,20 +163,20 @@ class PassAndroidAutofillService : AutofillService() {
     }
 
     private suspend fun buildCardFillResponse(
-        fillTarget: String,
+        target: FillTarget,
         inlineSpecs: List<InlinePresentationSpec>,
         form: AutofillForm.Card,
     ): FillResponse {
         loadIndexIfEmpty()
 
-        val candidates = autofillHistory.rank(fillTarget, passStore.index.value.filter { it.isCard })
+        val candidates = autofillHistory.rank(target, passStore.index.value.filter { it.isCard })
 
         if (candidates.isEmpty()) {
-            val dataset = buildCreateDataset("cards/", fillTarget, form, inlineSpecs.firstOrNull())
+            val dataset = buildCreateDataset("cards/", target, form, inlineSpecs.firstOrNull())
             return FillResponse.Builder().addDataset(dataset).build()
         }
 
-        val datasets = buildLockedDatasets(fillTarget, candidates, form, inlineSpecs)
+        val datasets = buildLockedDatasets(target, candidates, form, inlineSpecs)
 
         return FillResponse
             .Builder()
@@ -191,13 +191,13 @@ class PassAndroidAutofillService : AutofillService() {
         }
 
     private fun buildLockedDatasets(
-        fillTarget: String,
+        target: FillTarget,
         candidates: List<PassEntry>,
         form: AutofillForm,
         inlineSpecs: List<InlinePresentationSpec>,
     ): List<android.service.autofill.Dataset> =
         candidates.mapIndexed { index, entry ->
-            buildLockedDataset(fillTarget, entry, form, index, inlineSpecAt(inlineSpecs, index))
+            buildLockedDataset(target, entry, form, index, inlineSpecAt(inlineSpecs, index))
         }
 
     private fun inlineSpecAt(
@@ -206,7 +206,7 @@ class PassAndroidAutofillService : AutofillService() {
     ): InlinePresentationSpec? = inlineSpecs.getOrNull(index) ?: inlineSpecs.lastOrNull()
 
     private fun buildLockedDataset(
-        fillTarget: String,
+        target: FillTarget,
         entry: PassEntry,
         form: AutofillForm,
         requestCode: Int,
@@ -216,7 +216,7 @@ class PassAndroidAutofillService : AutofillService() {
         val authIntent =
             Intent(this, AutofillAuthActivity::class.java).apply {
                 putExtra(AutofillAuthActivity.EXTRA_ENTRY_PATH, entry.path)
-                putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
+                target.putInto(this)
                 form.putInto(this)
             }
         val sender =
@@ -234,7 +234,7 @@ class PassAndroidAutofillService : AutofillService() {
             Intent(this, AutofillSearchActivity::class.java).apply {
                 form.putInto(this)
                 putExtra(AutofillSearchActivity.EXTRA_INITIAL_QUERY, target.name)
-                putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, target.storageKey)
+                target.putInto(this)
             }
         val sender =
             PendingIntent.getActivity(this, requestCode, searchIntent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -247,7 +247,7 @@ class PassAndroidAutofillService : AutofillService() {
 
     private fun buildCreateDataset(
         initialPath: String,
-        fillTarget: String,
+        target: FillTarget,
         form: AutofillForm,
         inlineSpec: InlinePresentationSpec?,
     ): android.service.autofill.Dataset {
@@ -256,7 +256,7 @@ class PassAndroidAutofillService : AutofillService() {
                 // PendingIntent identity ignores extras, which contain the field IDs for this request.
                 action = UUID.randomUUID().toString()
                 putExtra(AutofillCreateActivity.EXTRA_INITIAL_PATH, initialPath)
-                putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
+                target.putInto(this)
                 form.putInto(this)
             }
         val sender = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_MUTABLE)

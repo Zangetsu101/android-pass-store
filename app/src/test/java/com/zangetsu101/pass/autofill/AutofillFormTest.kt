@@ -89,6 +89,12 @@ class AutofillFormTest {
             classifyForm(listOf(FormNode(camelId, htmlAttributes = listOf("type" to "text", "id" to "otpCode")))),
         )
 
+        val acronymCamelId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(acronymCamelId))),
+            classifyForm(listOf(FormNode(acronymCamelId, htmlAttributes = listOf("type" to "text", "id" to "OTPCode")))),
+        )
+
         val pairNameId = nextId()
         assertEquals(
             AutofillForm.Otp(OtpFormFields(listOf(pairNameId))),
@@ -351,6 +357,29 @@ class AutofillFormTest {
     }
 
     @Test
+    fun `duplicate card field nodes keep the first node for each field`() {
+        val firstNumberId = nextId()
+        val secondNumberId = nextId()
+        val firstCvvId = nextId()
+        val secondCvvId = nextId()
+
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(firstNumberId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_NUMBER)),
+                    FormNode(secondNumberId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_NUMBER)),
+                    FormNode(firstCvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE)),
+                    FormNode(secondCvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE)),
+                ),
+            )
+
+        assertEquals(
+            AutofillForm.Card(CardFormFields(firstNumberId, firstCvvId, null, null, null, null, null, null)),
+            form,
+        )
+    }
+
+    @Test
     fun `classifyForm extracts all card fields and expiry digit lengths`() {
         val numberId = nextId()
         val cvvId = nextId()
@@ -430,5 +459,12 @@ class AutofillFormTest {
             assertNull(AutofillForm.from(intent))
         }
         assertNull(AutofillForm.from(Intent()))
+
+        for (target in listOf(FillTarget.Web("github.com"), FillTarget.App("com.discord.android"))) {
+            val intent = Intent()
+            target.putInto(intent)
+            assertEquals(target, FillTarget.from(intent))
+        }
+        assertNull(FillTarget.from(Intent()))
     }
 }

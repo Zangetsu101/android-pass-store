@@ -103,16 +103,12 @@ abstract class AutofillBaseActivity : FragmentActivity() {
         entry: PassEntry,
         kind: FillKind,
     ) {
-        val fillTarget = intent.getStringExtra(EXTRA_FILL_TARGET) ?: return
-        autofillHistory.record(fillTarget, entry, kind)
+        val target = FillTarget.from(intent) ?: return
+        autofillHistory.record(target, entry, kind)
     }
 
     protected fun cancelAndFinish() {
         setResult(RESULT_CANCELED)
         finish()
-    }
-
-    companion object {
-        const val EXTRA_FILL_TARGET = "fill_target"
     }
 }

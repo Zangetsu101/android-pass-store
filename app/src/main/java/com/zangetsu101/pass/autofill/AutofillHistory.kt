@@ -30,13 +30,13 @@ class AutofillHistory
         @AutofillHistoryStore private val store: DataStore<Preferences>,
     ) {
         suspend fun record(
-            fillTarget: String,
+            target: FillTarget,
             entry: PassEntry,
             kind: FillKind = if (entry.isCard) FillKind.Card else FillKind.Login,
         ) {
             try {
                 store.edit {
-                    it[targetKey(fillTarget, kind)] = entry.path
+                    it[targetKey(target, kind)] = entry.path
                     if (kind == FillKind.Card) it[KEY_LAST_CARD] = entry.path
                 }
             } catch (e: CancellationException) {
@@ -67,7 +67,7 @@ class AutofillHistory
             val history = read()
             val rememberedOtp =
                 history
-                    ?.get(targetKey(target.storageKey, FillKind.Otp))
+                    ?.get(targetKey(target, FillKind.Otp))
                     ?.let { path -> indexedEntries.firstOrNull { it.path == path && !it.isCard } }
             val rememberedLogin = history?.let { rememberedLogin(it, target, domainMatches, indexedEntries) }
             return buildList {
@@ -79,11 +79,11 @@ class AutofillHistory
         }
 
         /**
-         * Sorts [candidates] for [fillTarget]. The entry that was filled last on the target comes first.
+         * Sorts [candidates] for [target]. The entry that was filled last on the target comes first.
          * The card that was filled last on any target comes second. The other entries keep their order.
          */
         suspend fun rank(
-            fillTarget: String,
+            target: FillTarget,
             candidates: List<PassEntry>,
         ): List<PassEntry> {
             val history = read() ?: return candidates
@@ -91,7 +91,7 @@ class AutofillHistory
             return candidates.sortedBy {
                 val kind = if (it.isCard) FillKind.Card else FillKind.Login
                 when (it.path) {
-                    history[targetKey(fillTarget, kind)] -> 0
+                    history[targetKey(target, kind)] -> 0
                     lastCard -> 1
                     else -> 2
                 }
@@ -104,11 +104,11 @@ class AutofillHistory
             candidates: List<PassEntry>,
             indexedEntries: List<PassEntry>,
         ): PassEntry? {
-            val path = history[targetKey(target.storageKey, FillKind.Login)]
+            val path = history[targetKey(target, FillKind.Login)]
             return if (path != null) {
                 indexedEntries.firstOrNull { it.path == path && !it.isCard }
             } else {
-                val legacyPath = history[targetKey(target.name, FillKind.Login)]
+                val legacyPath = history[stringPreferencesKey("login:${target.name}")]
                 candidates.firstOrNull { it.path == legacyPath }
             }
         }
@@ -127,17 +127,14 @@ class AutofillHistory
         }
 
         private fun targetKey(
-            fillTarget: String,
+            target: FillTarget,
             kind: FillKind,
-        ): Preferences.Key<String> {
-            val prefix =
-                when (kind) {
-                    FillKind.Login -> "login"
-                    FillKind.Card -> "card"
-                    FillKind.Otp -> "otp"
-                }
-            return stringPreferencesKey("$prefix:$fillTarget")
-        }
+        ): Preferences.Key<String> =
+            when (kind) {
+                FillKind.Login -> stringPreferencesKey("login:${target.storageKey}")
+                FillKind.Card -> stringPreferencesKey("card:${target.name}")
+                FillKind.Otp -> stringPreferencesKey("otp:${target.storageKey}")
+            }
 
         private companion object {
             val KEY_LAST_CARD = stringPreferencesKey("last_card")

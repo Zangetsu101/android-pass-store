@@ -50,6 +50,38 @@ class OtpFolderMatcherTest {
     }
 
     @Test
+    fun `three-label non-ccSLD ccTLDs and three-letter TLDs with a co label keep only one TLD segment`() {
+        val githubDeDash = entry("otp/github-de/bob")
+        val githubDeLabel = entry("otp/github/alice")
+        assertEquals(
+            listOf(githubDeDash, githubDeLabel),
+            otpFolderMatches(FillTarget.Web("login.github.de"), listOf(githubDeLabel, githubDeDash)),
+        )
+
+        val coComDash = entry("otp/co-com/bob")
+        val coComLabel = entry("otp/co/alice")
+        assertEquals(
+            listOf(coComDash, coComLabel),
+            otpFolderMatches(FillTarget.Web("app.co.com"), listOf(coComLabel, coComDash)),
+        )
+    }
+
+    @Test
+    fun `issuer folder, web domain, and package name matching ignore case`() {
+        val githubMixed = entry("otp/GitHub/alice")
+        val discordMixed = entry("otp/Discord/alice")
+
+        assertEquals(
+            listOf(githubMixed),
+            otpFolderMatches(FillTarget.Web("GITHUB.COM"), listOf(githubMixed, discordMixed)),
+        )
+        assertEquals(
+            listOf(discordMixed),
+            otpFolderMatches(FillTarget.App("com.DISCORD.android"), listOf(githubMixed, discordMixed)),
+        )
+    }
+
+    @Test
     fun `native app package matching ranks reversed dash keys ahead of app labels and skips single-segment packages`() {
         val discordLabel = entry("otp/discord/alice")
         val discordDash = entry("otp/discord-com/bob")
