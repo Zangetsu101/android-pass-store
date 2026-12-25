@@ -47,7 +47,7 @@ class AutofillFormTest {
         val htmlAutocompleteId = nextId()
         assertEquals(
             AutofillForm.Otp(OtpFormFields(listOf(htmlAutocompleteId))),
-            classifyForm(listOf(FormNode(htmlAutocompleteId, htmlAttributes = listOf("autocomplete" to "one-time-code")))),
+            classifyForm(listOf(FormNode(htmlAutocompleteId, htmlAttributes = listOf("autocomplete" to "section-2fa one-time-code")))),
         )
 
         val chromeId = nextId()
@@ -101,6 +101,24 @@ class AutofillFormTest {
             classifyForm(listOf(FormNode(pairCamelId, htmlAttributes = listOf("type" to "text", "id" to "authCode")))),
         )
 
+        val telOtpId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(telOtpId))),
+            classifyForm(listOf(FormNode(telOtpId, htmlAttributes = listOf("type" to "tel", "name" to "otp")))),
+        )
+
+        val numberOtpId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(numberOtpId))),
+            classifyForm(listOf(FormNode(numberOtpId, htmlAttributes = listOf("type" to "number", "id" to "totp")))),
+        )
+
+        val defaultTypeOtpId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(defaultTypeOtpId))),
+            classifyForm(listOf(FormNode(defaultTypeOtpId, htmlAttributes = listOf("name" to "otp")))),
+        )
+
         assertNull(
             classifyForm(listOf(FormNode(nextId(), htmlAttributes = listOf("type" to "text", "name" to "laptop")))),
         )
@@ -134,6 +152,26 @@ class AutofillFormTest {
     }
 
     @Test
+    fun `positioned SMS OTP hints deduplicate repeated positions and take precedence over unpositioned OTP nodes`() {
+        val firstPos1 = nextId()
+        val duplicatePos1 = nextId()
+        val pos2 = nextId()
+        val unpositioned = nextId()
+
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(unpositioned, autofillHints = listOf("one-time-code")),
+                    FormNode(pos2, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(2))),
+                    FormNode(firstPos1, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(1))),
+                    FormNode(duplicatePos1, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(1))),
+                ),
+            )
+
+        assertEquals(AutofillForm.Otp(OtpFormFields(listOf(firstPos1, pos2))), form)
+    }
+
+    @Test
     fun `six unpositioned OTP nodes are kept in tree order as split-digit boxes`() {
         val boxes = List(6) { nextId() }
         val nodes = boxes.map { FormNode(it, autofillHints = listOf(HintConstants.AUTOFILL_HINT_2FA_APP_OTP)) }
@@ -150,6 +188,39 @@ class AutofillFormTest {
             }
 
         assertEquals(AutofillForm.Otp(OtpFormFields(boxes)), classifyForm(nodes))
+    }
+
+    @Test
+    fun `unpositioned OTP split-box bounds keep 6 to 8 boxes split and collapse 5, 9, or mixed boxes`() {
+        val eightBoxes = List(8) { nextId() }
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(eightBoxes)),
+            classifyForm(eightBoxes.map { FormNode(it, autofillHints = listOf(HintConstants.AUTOFILL_HINT_2FA_APP_OTP)) }),
+        )
+
+        val fiveBoxes = List(5) { nextId() }
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(fiveBoxes.first()))),
+            classifyForm(fiveBoxes.map { FormNode(it, autofillHints = listOf("one-time-code")) }),
+        )
+
+        val nineBoxes = List(9) { nextId() }
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(nineBoxes.first()))),
+            classifyForm(nineBoxes.map { FormNode(it, autofillHints = listOf("one-time-code")) }),
+        )
+
+        val first = nextId()
+        val second = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(first))),
+            classifyForm(
+                listOf(
+                    FormNode(first, autofillHints = listOf("one-time-code"), htmlAttributes = listOf("maxlength" to "1")),
+                    FormNode(second, autofillHints = listOf("one-time-code")),
+                ),
+            ),
+        )
     }
 
     @Test
@@ -265,18 +336,77 @@ class AutofillFormTest {
     }
 
     @Test
-    fun `a CVV-only form classifies as a card form`() {
-        val cvvId = nextId()
-        val form = classifyForm(listOf(FormNode(cvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE))))
+    fun `a card-number-only form and a CVV-only form each classify as a card form`() {
+        val numberId = nextId()
+        assertEquals(
+            AutofillForm.Card(CardFormFields(numberId, null, null, null, null, null, null, null)),
+            classifyForm(listOf(FormNode(numberId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_NUMBER)))),
+        )
 
-        assertEquals(AutofillForm.Card(CardFormFields(null, cvvId, null, null, null, null, null, null)), form)
+        val cvvId = nextId()
+        assertEquals(
+            AutofillForm.Card(CardFormFields(null, cvvId, null, null, null, null, null, null)),
+            classifyForm(listOf(FormNode(cvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE)))),
+        )
     }
 
     @Test
-    fun `every AutofillForm kind round-trips through an Intent`() {
+    fun `classifyForm extracts all card fields and expiry digit lengths`() {
+        val numberId = nextId()
+        val cvvId = nextId()
+        val monthId = nextId()
+        val yearId = nextId()
+        val dateId = nextId()
+        val nameId = nextId()
+
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(numberId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_NUMBER)),
+                    FormNode(cvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE)),
+                    FormNode(monthId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_MONTH)),
+                    FormNode(
+                        yearId,
+                        autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_YEAR),
+                        htmlAttributes = listOf("maxlength" to "2"),
+                    ),
+                    FormNode(
+                        dateId,
+                        autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_DATE),
+                        htmlAttributes = listOf("maxlength" to "7"),
+                    ),
+                    FormNode(nameId, autofillHints = listOf(View.AUTOFILL_HINT_NAME)),
+                ),
+            )
+
+        assertEquals(
+            AutofillForm.Card(CardFormFields(numberId, cvvId, monthId, yearId, dateId, nameId, expiryYearDigits = 2, expiryDateDigits = 4)),
+            form,
+        )
+    }
+
+    @Test
+    fun `a form with only a name hint and a username field classifies as login, not card`() {
+        val nameId = nextId()
+        val userId = nextId()
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(nameId, autofillHints = listOf(View.AUTOFILL_HINT_NAME)),
+                    FormNode(userId, autofillHints = listOf(View.AUTOFILL_HINT_USERNAME)),
+                ),
+            )
+
+        assertEquals(AutofillForm.Login(usernameId = userId, passwordId = null), form)
+    }
+
+    @Test
+    fun `every AutofillForm kind round-trips through an Intent and empty forms return null`() {
         val forms =
             listOf(
                 AutofillForm.Login(nextId(), nextId()),
+                AutofillForm.Login(nextId(), null),
+                AutofillForm.Login(null, nextId()),
                 AutofillForm.Login(nextId(), nextId(), OtpFormFields(listOf(nextId()))),
                 AutofillForm.Card(CardFormFields(nextId(), nextId(), nextId(), nextId(), nextId(), nextId(), 2, 4)),
                 AutofillForm.Otp(OtpFormFields(List(6) { nextId() })),
@@ -286,6 +416,18 @@ class AutofillFormTest {
             val intent = Intent()
             form.putInto(intent)
             assertEquals(form, AutofillForm.from(intent))
+        }
+
+        val emptyForms =
+            listOf(
+                AutofillForm.Login(null, null),
+                AutofillForm.Card(CardFormFields(null, null, null, null, null, null, null, null)),
+                AutofillForm.Otp(OtpFormFields(emptyList())),
+            )
+        for (empty in emptyForms) {
+            val intent = Intent()
+            empty.putInto(intent)
+            assertNull(AutofillForm.from(intent))
         }
         assertNull(AutofillForm.from(Intent()))
     }

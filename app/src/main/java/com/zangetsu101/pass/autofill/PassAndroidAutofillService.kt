@@ -62,8 +62,7 @@ class PassAndroidAutofillService : AutofillService() {
 
         if (packageName == applicationContext.packageName) return null
 
-        val webDomain = findWebDomain(structure)
-        val fillTarget = webDomain ?: packageName
+        val target = FillTarget.of(findWebDomain(structure), packageName)
 
         val inlineSpecs =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -75,9 +74,9 @@ class PassAndroidAutofillService : AutofillService() {
         val form = classifyForm(collectFormNodes(structure)) ?: return null
 
         return when (form) {
-            is AutofillForm.Card -> buildCardFillResponse(fillTarget, inlineSpecs, form)
-            is AutofillForm.Login -> buildLoginFillResponse(webDomain, packageName, fillTarget, inlineSpecs, form)
-            is AutofillForm.Otp -> buildOtpFillResponse(webDomain, packageName, fillTarget, inlineSpecs, form)
+            is AutofillForm.Card -> buildCardFillResponse(target.name, inlineSpecs, form)
+            is AutofillForm.Login -> buildLoginFillResponse(target, inlineSpecs, form)
+            is AutofillForm.Otp -> buildOtpFillResponse(target, inlineSpecs, form)
         }
     }
 
@@ -89,40 +88,43 @@ class PassAndroidAutofillService : AutofillService() {
     }
 
     private suspend fun buildLoginFillResponse(
-        webDomain: String?,
-        packageName: String,
-        fillTarget: String,
+        target: FillTarget,
         inlineSpecs: List<InlinePresentationSpec>,
         form: AutofillForm.Login,
     ): FillResponse {
         loadIndexIfEmpty()
 
-        val loginTarget = if (webDomain != null) "web:$webDomain" else "app:$packageName"
         val candidates =
             autofillHistory.suggestLogins(
-                loginTarget,
-                fillTarget,
-                resolveMatches(webDomain, packageName),
-                passStore.index.value,
+                target = target,
+                matches = resolveMatches(target),
+                indexedEntries = passStore.index.value,
             )
 
-        val datasets =
-            candidates.mapIndexed { i, entry ->
-                val spec = inlineSpecs.getOrNull(i) ?: inlineSpecs.lastOrNull()
-                buildLockedDataset(loginTarget, entry, form, i, spec)
-            }
+        val datasets = buildLockedDatasets(target.storageKey, candidates, form, inlineSpecs)
 
         val createDataset =
             if (candidates.isEmpty()) {
-                val folder = webDomain ?: packageName.split('.').asReversed().joinToString(".")
-                buildCreateDataset("$folder/", loginTarget, form, inlineSpecs.firstOrNull())
+                val folder =
+                    when (target) {
+                        is FillTarget.Web -> {
+                            target.domain
+                        }
+
+                        is FillTarget.App -> {
+                            target.packageName
+                                .split('.')
+                                .asReversed()
+                                .joinToString(".")
+                        }
+                    }
+                buildCreateDataset("$folder/", target.storageKey, form, inlineSpecs.firstOrNull())
             } else {
                 null
             }
 
         val searchIndex = if (createDataset == null) datasets.size else 1
-        val searchSpec = inlineSpecs.getOrNull(searchIndex) ?: inlineSpecs.lastOrNull()
-        val searchDataset = buildSearchDataset(form, searchIndex, searchSpec, loginTarget, fillTarget)
+        val searchDataset = buildSearchDataset(form, searchIndex, inlineSpecAt(inlineSpecs, searchIndex), target)
 
         return FillResponse
             .Builder()
@@ -134,34 +136,23 @@ class PassAndroidAutofillService : AutofillService() {
     }
 
     private suspend fun buildOtpFillResponse(
-        webDomain: String?,
-        packageName: String,
-        fillTarget: String,
+        target: FillTarget,
         inlineSpecs: List<InlinePresentationSpec>,
         form: AutofillForm.Otp,
     ): FillResponse {
         loadIndexIfEmpty()
 
-        val otpTarget = if (webDomain != null) "web:$webDomain" else "app:$packageName"
+        val indexedEntries = passStore.index.value
         val candidates =
             autofillHistory.suggestOtp(
-                fillTarget = otpTarget,
-                legacyFillTarget = fillTarget,
-                matches = resolveMatches(webDomain, packageName),
-                indexedEntries = passStore.index.value,
-                webDomain = webDomain,
-                packageName = packageName,
+                target = target,
+                matches = resolveMatches(target),
+                otpFolderMatches = otpFolderMatches(target, indexedEntries),
+                indexedEntries = indexedEntries,
             )
 
-        val datasets =
-            candidates.mapIndexed { i, entry ->
-                val spec = inlineSpecs.getOrNull(i) ?: inlineSpecs.lastOrNull()
-                buildLockedDataset(otpTarget, entry, form, i, spec)
-            }
-
-        val searchIndex = datasets.size
-        val searchSpec = inlineSpecs.getOrNull(searchIndex) ?: inlineSpecs.lastOrNull()
-        val searchDataset = buildSearchDataset(form, searchIndex, searchSpec, otpTarget, fillTarget)
+        val datasets = buildLockedDatasets(target.storageKey, candidates, form, inlineSpecs)
+        val searchDataset = buildSearchDataset(form, datasets.size, inlineSpecAt(inlineSpecs, datasets.size), target)
 
         return FillResponse
             .Builder()
@@ -185,11 +176,7 @@ class PassAndroidAutofillService : AutofillService() {
             return FillResponse.Builder().addDataset(dataset).build()
         }
 
-        val datasets =
-            candidates.mapIndexed { i, entry ->
-                val spec = inlineSpecs.getOrNull(i) ?: inlineSpecs.lastOrNull()
-                buildLockedDataset(fillTarget, entry, form, i, spec)
-            }
+        val datasets = buildLockedDatasets(fillTarget, candidates, form, inlineSpecs)
 
         return FillResponse
             .Builder()
@@ -197,10 +184,26 @@ class PassAndroidAutofillService : AutofillService() {
             .build()
     }
 
-    private fun resolveMatches(
-        webDomain: String?,
-        packageName: String,
-    ): List<PassEntry> = if (webDomain != null) passStore.resolve(webDomain) else passStore.resolveByPackage(packageName)
+    private fun resolveMatches(target: FillTarget): List<PassEntry> =
+        when (target) {
+            is FillTarget.Web -> passStore.resolve(target.domain)
+            is FillTarget.App -> passStore.resolveByPackage(target.packageName)
+        }
+
+    private fun buildLockedDatasets(
+        fillTarget: String,
+        candidates: List<PassEntry>,
+        form: AutofillForm,
+        inlineSpecs: List<InlinePresentationSpec>,
+    ): List<android.service.autofill.Dataset> =
+        candidates.mapIndexed { index, entry ->
+            buildLockedDataset(fillTarget, entry, form, index, inlineSpecAt(inlineSpecs, index))
+        }
+
+    private fun inlineSpecAt(
+        inlineSpecs: List<InlinePresentationSpec>,
+        index: Int,
+    ): InlinePresentationSpec? = inlineSpecs.getOrNull(index) ?: inlineSpecs.lastOrNull()
 
     private fun buildLockedDataset(
         fillTarget: String,
@@ -225,14 +228,13 @@ class PassAndroidAutofillService : AutofillService() {
         form: AutofillForm,
         requestCode: Int,
         inlineSpec: InlinePresentationSpec?,
-        fillTarget: String,
-        initialQuery: String,
+        target: FillTarget,
     ): android.service.autofill.Dataset {
         val searchIntent =
             Intent(this, AutofillSearchActivity::class.java).apply {
                 form.putInto(this)
-                putExtra(AutofillSearchActivity.EXTRA_INITIAL_QUERY, initialQuery)
-                putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
+                putExtra(AutofillSearchActivity.EXTRA_INITIAL_QUERY, target.name)
+                putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, target.storageKey)
             }
         val sender =
             PendingIntent.getActivity(this, requestCode, searchIntent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

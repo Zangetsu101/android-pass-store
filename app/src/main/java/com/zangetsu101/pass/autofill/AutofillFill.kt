@@ -11,6 +11,7 @@ internal enum class FillEmptyReason(
     val userMessage: String?,
 ) {
     MissingSecret(null),
+    NoMatchingFields(null),
     MissingOtp("no otp code in this entry"),
     HotpNotSupported(OtpProblem.Hotp.message),
     InvalidOtp(OtpProblem.Malformed.message),
@@ -27,12 +28,6 @@ internal sealed interface FillOutcome {
     ) : FillOutcome
 }
 
-/**
- * Resolves the values to write into [form] from [decrypted] at [epochSeconds].
- *
- * Login and card fills require a non-empty first-line secret; OTP fills read the first OTP Line and
- * work for both Password + OTP and OTP-only entries.
- */
 internal fun resolveFill(
     form: AutofillForm,
     decrypted: DecryptedEntry,
@@ -55,7 +50,7 @@ private fun resolveLogin(
             form.usernameId?.let { it to AutofillValue.forText(decrypted.username) },
             form.passwordId?.let { it to AutofillValue.forText(decrypted.text.login.password) },
         )
-    if (base.isEmpty()) return FillOutcome.Empty(FillEmptyReason.MissingSecret)
+    if (base.isEmpty()) return FillOutcome.Empty(FillEmptyReason.NoMatchingFields)
     val otpValues = form.otp?.let { (resolveOtp(it, decrypted, epochSeconds) as? FillOutcome.Values)?.fields }.orEmpty()
     return FillOutcome.Values(base + otpValues)
 }
@@ -78,7 +73,7 @@ private fun resolveCard(
             fields.expiryDateId to expiryDate,
             fields.cardholderId to card.cardholder,
         ).mapNotNull { (id, value) -> if (id != null && value != null) id to AutofillValue.forText(value) else null }
-    return if (pairs.isEmpty()) FillOutcome.Empty(FillEmptyReason.MissingSecret) else FillOutcome.Values(pairs)
+    return if (pairs.isEmpty()) FillOutcome.Empty(FillEmptyReason.NoMatchingFields) else FillOutcome.Values(pairs)
 }
 
 private fun resolveOtp(

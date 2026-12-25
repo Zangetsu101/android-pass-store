@@ -84,8 +84,8 @@ class AutofillHistoryTest {
             val login = entry("example.net/alice")
             history.record("web:com.example", login)
 
-            assertEquals(listOf(login), history.suggestLogins("web:com.example", "com.example", emptyList(), listOf(login)))
-            assertEquals(emptyList<PassEntry>(), history.suggestLogins("app:com.example", "com.example", emptyList(), listOf(login)))
+            assertEquals(listOf(login), history.suggestLogins(FillTarget.Web("com.example"), emptyList(), listOf(login)))
+            assertEquals(emptyList<PassEntry>(), history.suggestLogins(FillTarget.App("com.example"), emptyList(), listOf(login)))
         }
 
     @Test
@@ -96,8 +96,8 @@ class AutofillHistoryTest {
             val entries = listOf(alice, bob)
             history.record("example.com", bob)
 
-            assertEquals(listOf(bob, alice), history.suggestLogins("web:example.com", "example.com", entries, entries))
-            assertEquals(emptyList<PassEntry>(), history.suggestLogins("web:example.com", "example.com", emptyList(), entries))
+            assertEquals(listOf(bob, alice), history.suggestLogins(FillTarget.Web("example.com"), entries, entries))
+            assertEquals(emptyList<PassEntry>(), history.suggestLogins(FillTarget.Web("example.com"), emptyList(), entries))
         }
 
     @Test
@@ -108,7 +108,7 @@ class AutofillHistoryTest {
             val matches = listOf(alice, bob)
             history.record("web:example.com", bob)
 
-            assertEquals(listOf(bob, alice), history.suggestLogins("web:example.com", "example.com", matches, matches))
+            assertEquals(listOf(bob, alice), history.suggestLogins(FillTarget.Web("example.com"), matches, matches))
         }
 
     @Test
@@ -117,7 +117,7 @@ class AutofillHistoryTest {
             val matches = listOf(entry("example.com/alice"))
             history.record("web:example.com", entry("example.net/bob"))
 
-            assertEquals(matches, history.suggestLogins("web:example.com", "example.com", matches, matches))
+            assertEquals(matches, history.suggestLogins(FillTarget.Web("example.com"), matches, matches))
         }
 
     @Test
@@ -126,7 +126,7 @@ class AutofillHistoryTest {
             val alice = entry("example.com/alice")
             val matches = listOf(visa, alice)
 
-            assertEquals(listOf(alice), history.suggestLogins("web:example.com", "example.com", matches, matches))
+            assertEquals(listOf(alice), history.suggestLogins(FillTarget.Web("example.com"), matches, matches))
         }
 
     @Test
@@ -139,7 +139,7 @@ class AutofillHistoryTest {
             history.record("example.com", carol)
             history.record("web:example.com", bob)
 
-            assertEquals(listOf(bob, alice, carol), history.suggestLogins("web:example.com", "example.com", matches, matches))
+            assertEquals(listOf(bob, alice, carol), history.suggestLogins(FillTarget.Web("example.com"), matches, matches))
         }
 
     @Test
@@ -148,7 +148,7 @@ class AutofillHistoryTest {
             val broken = AutofillHistory(FailingWriteStore(flow { error("broken store") }))
             val alice = entry("example.com/alice")
 
-            assertEquals(listOf(alice), broken.suggestLogins("web:example.com", "example.com", listOf(visa, alice), listOf(alice)))
+            assertEquals(listOf(alice), broken.suggestLogins(FillTarget.Web("example.com"), listOf(visa, alice), listOf(alice)))
         }
 
     @Test
@@ -157,7 +157,7 @@ class AutofillHistoryTest {
             val stuck = AutofillHistory(FailingWriteStore(flow { awaitCancellation() }))
             val alice = entry("example.com/alice")
 
-            assertEquals(listOf(alice), stuck.suggestLogins("web:example.com", "example.com", listOf(visa, alice), listOf(alice)))
+            assertEquals(listOf(alice), stuck.suggestLogins(FillTarget.Web("example.com"), listOf(visa, alice), listOf(alice)))
         }
 
     @Test
@@ -222,23 +222,19 @@ class AutofillHistoryTest {
             val rememberedOtp = entry("otp/other/alice")
             val rememberedLogin = entry("work/git/alice")
             val domainMatch = entry("github.com/bob")
-            val otpDashMatch = entry("otp/github-com/carol")
-            val otpLabelMatch = entry("otp/github/dave")
-            val unrelatedOtp = entry("otp/gitlab/erin")
-            val indexed = listOf(rememberedOtp, rememberedLogin, domainMatch, otpDashMatch, otpLabelMatch, unrelatedOtp, visa)
+            val otpFolderMatch = entry("otp/github-com/carol")
+            val indexed = listOf(rememberedOtp, rememberedLogin, domainMatch, otpFolderMatch, visa)
 
             history.record("web:github.com", rememberedLogin, FillKind.Login)
             history.record("web:github.com", rememberedOtp, FillKind.Otp)
 
             assertEquals(
-                listOf(rememberedOtp, rememberedLogin, domainMatch, otpDashMatch, otpLabelMatch),
+                listOf(rememberedOtp, rememberedLogin, domainMatch, otpFolderMatch),
                 history.suggestOtp(
-                    fillTarget = "web:github.com",
-                    legacyFillTarget = "github.com",
+                    target = FillTarget.Web("github.com"),
                     matches = listOf(visa, domainMatch),
+                    otpFolderMatches = listOf(visa, otpFolderMatch),
                     indexedEntries = indexed,
-                    webDomain = "github.com",
-                    packageName = "com.android.chrome",
                 ),
             )
         }
@@ -250,56 +246,38 @@ class AutofillHistoryTest {
             val otpEntry = entry("otp/github/alice")
             val indexed = listOf(loginEntry, otpEntry, visa)
 
+            history.record("github.com", master, FillKind.Card)
             history.record("web:github.com", loginEntry, FillKind.Login)
             history.record("web:github.com", otpEntry, FillKind.Otp)
-            history.record("github.com", master, FillKind.Card)
 
             assertEquals(
                 listOf(loginEntry),
-                history.suggestLogins("web:github.com", "github.com", listOf(loginEntry), indexed),
+                history.suggestLogins(FillTarget.Web("github.com"), listOf(loginEntry), indexed),
             )
             assertEquals(
                 listOf(otpEntry, loginEntry),
-                history.suggestOtp("web:github.com", "github.com", listOf(loginEntry), indexed, "github.com", "com.android.chrome"),
+                history.suggestOtp(FillTarget.Web("github.com"), listOf(loginEntry), listOf(otpEntry), indexed),
             )
             assertEquals(listOf(master, visa, amex), history.rank("github.com", cards))
+            assertEquals(listOf(master, visa, amex), history.rank("other.example.com", cards))
         }
 
     @Test
-    fun `OTP folder matching resolves subdomains, ccSLDs, and native app packages without matching generic prefixes`() =
+    fun `OTP suggestions ignore a remembered OTP entry that was deleted or is a Card Entry`() =
         testScope.runTest {
-            val googleOtp = entry("otp/google/alice")
-            val loginFolderOtp = entry("otp/login/trap")
-            val coFolderOtp = entry("otp/co/trap")
-            val coUkFolderOtp = entry("otp/co-uk/trap")
-            val discordDashOtp = entry("otp/discord-com/alice")
-            val discordOtp = entry("otp/discord/alice")
-            val androidFolderOtp = entry("otp/android/trap")
-            val indexed =
-                listOf(googleOtp, loginFolderOtp, coFolderOtp, coUkFolderOtp, discordOtp, discordDashOtp, androidFolderOtp)
+            val domainMatch = entry("github.com/alice")
+            val deletedOtp = entry("otp/github/removed")
 
+            history.record("web:github.com", deletedOtp, FillKind.Otp)
             assertEquals(
-                listOf(googleOtp),
-                history.suggestOtp(
-                    fillTarget = "web:login.google.co.uk",
-                    legacyFillTarget = "login.google.co.uk",
-                    matches = emptyList(),
-                    indexedEntries = indexed,
-                    webDomain = "login.google.co.uk",
-                    packageName = "com.android.chrome",
-                ),
+                listOf(domainMatch),
+                history.suggestOtp(FillTarget.Web("github.com"), listOf(domainMatch), emptyList(), listOf(domainMatch)),
             )
 
+            history.record("web:github.com", visa, FillKind.Otp)
             assertEquals(
-                listOf(discordDashOtp, discordOtp),
-                history.suggestOtp(
-                    fillTarget = "app:com.discord.android",
-                    legacyFillTarget = "com.discord.android",
-                    matches = emptyList(),
-                    indexedEntries = indexed,
-                    webDomain = null,
-                    packageName = "com.discord.android",
-                ),
+                listOf(domainMatch),
+                history.suggestOtp(FillTarget.Web("github.com"), listOf(domainMatch), emptyList(), listOf(domainMatch, visa)),
             )
         }
 
@@ -315,30 +293,13 @@ class AutofillHistoryTest {
 
             assertEquals(
                 listOf(shared, otpFolder),
-                history.suggestOtp("web:github.com", "github.com", listOf(shared), indexed, "github.com", "com.android.chrome"),
+                history.suggestOtp(FillTarget.Web("github.com"), listOf(shared), listOf(otpFolder), indexed),
             )
 
             val broken = AutofillHistory(FailingWriteStore(flow { error("broken store") }))
             assertEquals(
                 listOf(shared, otpFolder),
-                broken.suggestOtp("web:github.com", "github.com", listOf(visa, shared), indexed, "github.com", "com.android.chrome"),
-            )
-        }
-
-    @Test
-    fun `an OTP entry directly under otp root without an issuer folder is not matched as issuer otp`() =
-        testScope.runTest {
-            val flatOtp = entry("otp/alice")
-            assertEquals(
-                emptyList<PassEntry>(),
-                history.suggestOtp(
-                    "web:otp.example.com",
-                    "otp.example.com",
-                    emptyList(),
-                    listOf(flatOtp),
-                    "otp.example.com",
-                    "com.otp.app",
-                ),
+                broken.suggestOtp(FillTarget.Web("github.com"), listOf(visa, shared), listOf(otpFolder), indexed),
             )
         }
 

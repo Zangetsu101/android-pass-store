@@ -76,6 +76,15 @@ class AutofillFillTest {
     }
 
     @Test
+    fun `login fill returns no matching fields when neither username nor password field is present`() {
+        val form = AutofillForm.Login(usernameId = null, passwordId = null, otp = OtpFormFields(listOf(nextId())))
+        assertEquals(
+            FillOutcome.Empty(FillEmptyReason.NoMatchingFields),
+            resolveFill(form, decrypted("s3cr3t\n$RFC_TOTP_LINE\n"), epochSeconds = 59L),
+        )
+    }
+
+    @Test
     fun `combined login and OTP form fills credentials and TOTP when present`() {
         val otpId = nextId()
         val form = AutofillForm.Login(usernameId, passwordId, OtpFormFields(listOf(otpId)))
@@ -151,11 +160,15 @@ class AutofillFillTest {
     }
 
     @Test
-    fun `card fill returns empty when the entry has no matching card values`() {
+    fun `card fill returns empty when the entry has no matching card values or no line-1 secret`() {
         val cvvOnly = AutofillForm.Card(CardFormFields(null, cvvId, null, null, null, null, null, null))
         assertEquals(
-            FillOutcome.Empty(FillEmptyReason.MissingSecret),
+            FillOutcome.Empty(FillEmptyReason.NoMatchingFields),
             resolveFill(cvvOnly, decrypted("4111111111111111\n"), epochSeconds = 0L),
+        )
+        assertEquals(
+            FillOutcome.Empty(FillEmptyReason.MissingSecret),
+            resolveFill(AutofillForm.Card(cardFields()), decrypted("$TOTP_LINE\ncvv: 123\n"), epochSeconds = 0L),
         )
     }
 

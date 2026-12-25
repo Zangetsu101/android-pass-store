@@ -190,7 +190,7 @@ private fun classifyOtpNode(node: FormNode): OtpNodeMatch? {
         .firstNotNullOfOrNull { hint -> hint?.let { SMS_OTP_POSITION_HINTS[it.lowercase(Locale.ROOT)] } }
         ?.let { return OtpNodeMatch.Positioned(it) }
     if (node.autofillHints.any { hint -> hint?.lowercase(Locale.ROOT) in OTP_HINTS }) return OtpNodeMatch.Unpositioned
-    if (CHROME_OTP_ATTRIBUTES.any { attr ->
+    if (CHROME_TYPE_ATTRIBUTES.any { attr ->
             node.htmlAttributes.any { it.first == attr && it.second == "ONE_TIME_CODE" }
         }
     ) {
@@ -217,13 +217,7 @@ private fun classifyOtpNode(node: FormNode): OtpNodeMatch? {
     }
 }
 
-private fun hasExplicitLoginHint(node: FormNode): Boolean =
-    node.autofillHints.any { hint ->
-        hint == View.AUTOFILL_HINT_PASSWORD ||
-            hint == View.AUTOFILL_HINT_USERNAME ||
-            hint == View.AUTOFILL_HINT_EMAIL_ADDRESS ||
-            hint == View.AUTOFILL_HINT_PHONE
-    }
+private fun hasExplicitLoginHint(node: FormNode): Boolean = node.autofillHints.any { it in EXPLICIT_LOGIN_HINTS }
 
 private fun matchesOtpIdentifier(value: String): Boolean {
     val tokens =
@@ -246,14 +240,7 @@ private fun isPasswordNode(node: FormNode): Boolean {
 }
 
 private fun isUsernameNode(node: FormNode): Boolean {
-    if (node.autofillHints.any {
-            it == View.AUTOFILL_HINT_USERNAME ||
-                it == View.AUTOFILL_HINT_EMAIL_ADDRESS ||
-                it == View.AUTOFILL_HINT_PHONE
-        }
-    ) {
-        return true
-    }
+    if (node.autofillHints.any { it in USERNAME_HINTS }) return true
     val inputType = node.inputType
     if ((inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
         (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
@@ -279,6 +266,15 @@ private fun isUsernameNode(node: FormNode): Boolean {
     return false
 }
 
+private val USERNAME_HINTS =
+    setOf(
+        View.AUTOFILL_HINT_USERNAME,
+        View.AUTOFILL_HINT_EMAIL_ADDRESS,
+        View.AUTOFILL_HINT_PHONE,
+    )
+
+private val EXPLICIT_LOGIN_HINTS = USERNAME_HINTS + View.AUTOFILL_HINT_PASSWORD
+
 private val SMS_OTP_POSITION_HINTS: Map<String, Int> =
     (1..8).associateBy { HintConstants.generateSmsOtpHintForCharacterPosition(it).lowercase(Locale.ROOT) }
 
@@ -289,7 +285,6 @@ private val OTP_HINTS =
         "one-time-code",
     )
 
-private val CHROME_OTP_ATTRIBUTES = listOf("computed-autofill-hints", "crowdsourcing-autofill-hints", "ua-autofill-hints")
 private val OTP_HTML_TYPES = setOf("text", "tel", "number")
 private val OTP_IDENTIFIER_TOKENS = setOf("otp", "totp", "2fa", "mfa", "onetimecode", "authcode", "verificationcode")
 private val OTP_IDENTIFIER_PAIRS = setOf("auth" to "code", "verification" to "code", "one" to "time", "two" to "factor")
