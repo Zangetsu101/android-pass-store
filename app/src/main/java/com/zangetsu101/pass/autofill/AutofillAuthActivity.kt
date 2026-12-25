@@ -2,7 +2,6 @@
 package com.zangetsu101.pass.autofill
 
 import android.os.Bundle
-import android.view.autofill.AutofillId
 import com.zangetsu101.pass.passstore.PassStore
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -15,41 +14,17 @@ class AutofillAuthActivity : AutofillBaseActivity() {
         super.onCreate(savedInstanceState)
 
         val path = intent.getStringExtra(EXTRA_ENTRY_PATH)
-        if (path == null) {
+        val entry = path?.let { p -> passStore.index.value.find { it.path == p } }
+        val form = AutofillForm.from(intent)
+        if (entry == null || form == null) {
             cancelAndFinish()
             return
         }
 
-        val entry = passStore.index.value.find { it.path == path }
-        if (entry == null) {
-            cancelAndFinish()
-            return
-        }
-
-        val cardFields = CardFormFields.from(intent)
-
-        if (cardFields.numberId != null || entry.isCard) {
-            authenticateCard(entry, cardFields)
-            return
-        }
-
-        @Suppress("DEPRECATION")
-        val usernameId = intent.getParcelableExtra<AutofillId>(EXTRA_USERNAME_ID)
-
-        @Suppress("DEPRECATION")
-        val passwordId = intent.getParcelableExtra<AutofillId>(EXTRA_PASSWORD_ID)
-
-        if (usernameId == null && passwordId == null) {
-            cancelAndFinish()
-            return
-        }
-
-        authenticate(entry, usernameId, passwordId)
+        authenticate(entry, form)
     }
 
     companion object {
         const val EXTRA_ENTRY_PATH = "entry_path"
-        const val EXTRA_USERNAME_ID = "username_autofill_id"
-        const val EXTRA_PASSWORD_ID = "password_autofill_id"
     }
 }

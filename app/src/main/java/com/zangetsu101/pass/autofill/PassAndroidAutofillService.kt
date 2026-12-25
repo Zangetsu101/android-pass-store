@@ -13,8 +13,6 @@ import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
-import android.text.InputType
-import android.view.View
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
@@ -74,35 +72,29 @@ class PassAndroidAutofillService : AutofillService() {
                 emptyList()
             }
 
-        val cardNumberNode = findNode(structure, cardNodeFinder(CardField.Number))
-        val cvvNode = findNode(structure, cardNodeFinder(CardField.SecurityCode))
+        val form = classifyForm(collectFormNodes(structure)) ?: return null
 
-        if (cardNumberNode != null || cvvNode != null) {
-            val expiryMonthNode = findNode(structure, cardNodeFinder(CardField.ExpiryMonth))
-            val expiryYearNode = findNode(structure, cardNodeFinder(CardField.ExpiryYear))
-            val expiryDateNode = findNode(structure, cardNodeFinder(CardField.ExpiryDate))
-            val cardholderNode = findNode(structure, cardNodeFinder(CardField.Cardholder))
-            return buildCardFillResponse(
-                fillTarget,
-                inlineSpecs,
-                CardFormFields(
-                    numberId = cardNumberNode?.autofillId,
-                    cvvId = cvvNode?.autofillId,
-                    expiryMonthId = expiryMonthNode?.autofillId,
-                    expiryYearId = expiryYearNode?.autofillId,
-                    expiryDateId = expiryDateNode?.autofillId,
-                    cardholderId = cardholderNode?.autofillId,
-                    expiryYearDigits = expiryYearNode?.let { cardYearDigits(it.htmlAttributes()) },
-                    expiryDateDigits = expiryDateNode?.let { cardYearDigits(it.htmlAttributes()) },
-                ),
-            )
+        return when (form) {
+            is AutofillForm.Card -> buildCardFillResponse(fillTarget, inlineSpecs, form)
+            is AutofillForm.Login -> buildLoginFillResponse(webDomain, packageName, fillTarget, inlineSpecs, form)
+            is AutofillForm.Otp -> buildOtpFillResponse(webDomain, packageName, fillTarget, inlineSpecs, form)
         }
+    }
 
-        val usernameId = findNode(structure, ::isUsernameNode)?.autofillId
-        val passwordId = findNode(structure, ::isPasswordNode)?.autofillId
+    override fun onSaveRequest(
+        request: SaveRequest,
+        callback: SaveCallback,
+    ) {
+        callback.onSuccess()
+    }
 
-        if (usernameId == null && passwordId == null) return null
-
+    private suspend fun buildLoginFillResponse(
+        webDomain: String?,
+        packageName: String,
+        fillTarget: String,
+        inlineSpecs: List<InlinePresentationSpec>,
+        form: AutofillForm.Login,
+    ): FillResponse {
         loadIndexIfEmpty()
 
         val loginTarget = if (webDomain != null) "web:$webDomain" else "app:$packageName"
@@ -110,30 +102,27 @@ class PassAndroidAutofillService : AutofillService() {
             autofillHistory.suggestLogins(
                 loginTarget,
                 fillTarget,
-                if (webDomain != null) passStore.resolve(webDomain) else passStore.resolveByPackage(packageName),
+                resolveMatches(webDomain, packageName),
                 passStore.index.value,
             )
 
         val datasets =
             candidates.mapIndexed { i, entry ->
                 val spec = inlineSpecs.getOrNull(i) ?: inlineSpecs.lastOrNull()
-                buildLockedDataset(loginTarget, entry, usernameId, passwordId, i, spec)
+                buildLockedDataset(loginTarget, entry, form, i, spec)
             }
 
         val createDataset =
             if (candidates.isEmpty()) {
                 val folder = webDomain ?: packageName.split('.').asReversed().joinToString(".")
-                buildCreateDataset("$folder/", loginTarget, listOfNotNull(usernameId, passwordId), inlineSpecs.firstOrNull()) {
-                    usernameId?.let { putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, it) }
-                    passwordId?.let { putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, it) }
-                }
+                buildCreateDataset("$folder/", loginTarget, form, inlineSpecs.firstOrNull())
             } else {
                 null
             }
 
         val searchIndex = if (createDataset == null) datasets.size else 1
         val searchSpec = inlineSpecs.getOrNull(searchIndex) ?: inlineSpecs.lastOrNull()
-        val searchDataset = buildLoginSearchDataset(usernameId, passwordId, searchIndex, searchSpec, loginTarget, fillTarget)
+        val searchDataset = buildSearchDataset(form, searchIndex, searchSpec, loginTarget, fillTarget)
 
         return FillResponse
             .Builder()
@@ -144,31 +133,62 @@ class PassAndroidAutofillService : AutofillService() {
             }.build()
     }
 
-    override fun onSaveRequest(
-        request: SaveRequest,
-        callback: SaveCallback,
-    ) {
-        callback.onSuccess()
+    private suspend fun buildOtpFillResponse(
+        webDomain: String?,
+        packageName: String,
+        fillTarget: String,
+        inlineSpecs: List<InlinePresentationSpec>,
+        form: AutofillForm.Otp,
+    ): FillResponse {
+        loadIndexIfEmpty()
+
+        val otpTarget = if (webDomain != null) "web:$webDomain" else "app:$packageName"
+        val candidates =
+            autofillHistory.suggestOtp(
+                fillTarget = otpTarget,
+                legacyFillTarget = fillTarget,
+                matches = resolveMatches(webDomain, packageName),
+                indexedEntries = passStore.index.value,
+                webDomain = webDomain,
+                packageName = packageName,
+            )
+
+        val datasets =
+            candidates.mapIndexed { i, entry ->
+                val spec = inlineSpecs.getOrNull(i) ?: inlineSpecs.lastOrNull()
+                buildLockedDataset(otpTarget, entry, form, i, spec)
+            }
+
+        val searchIndex = datasets.size
+        val searchSpec = inlineSpecs.getOrNull(searchIndex) ?: inlineSpecs.lastOrNull()
+        val searchDataset = buildSearchDataset(form, searchIndex, searchSpec, otpTarget, fillTarget)
+
+        return FillResponse
+            .Builder()
+            .apply {
+                datasets.forEach { addDataset(it) }
+                addDataset(searchDataset)
+            }.build()
     }
 
     private suspend fun buildCardFillResponse(
         fillTarget: String,
         inlineSpecs: List<InlinePresentationSpec>,
-        fields: CardFormFields,
+        form: AutofillForm.Card,
     ): FillResponse {
         loadIndexIfEmpty()
 
         val candidates = autofillHistory.rank(fillTarget, passStore.index.value.filter { it.isCard })
 
         if (candidates.isEmpty()) {
-            val dataset = buildCreateDataset("cards/", fillTarget, fields.ids, inlineSpecs.firstOrNull()) { fields.putInto(this) }
+            val dataset = buildCreateDataset("cards/", fillTarget, form, inlineSpecs.firstOrNull())
             return FillResponse.Builder().addDataset(dataset).build()
         }
 
         val datasets =
             candidates.mapIndexed { i, entry ->
                 val spec = inlineSpecs.getOrNull(i) ?: inlineSpecs.lastOrNull()
-                buildLockedCardDataset(fillTarget, entry, fields, i, spec)
+                buildLockedDataset(fillTarget, entry, form, i, spec)
             }
 
         return FillResponse
@@ -177,11 +197,15 @@ class PassAndroidAutofillService : AutofillService() {
             .build()
     }
 
+    private fun resolveMatches(
+        webDomain: String?,
+        packageName: String,
+    ): List<PassEntry> = if (webDomain != null) passStore.resolve(webDomain) else passStore.resolveByPackage(packageName)
+
     private fun buildLockedDataset(
         fillTarget: String,
         entry: PassEntry,
-        usernameId: AutofillId?,
-        passwordId: AutofillId?,
+        form: AutofillForm,
         requestCode: Int,
         inlineSpec: InlinePresentationSpec?,
     ): android.service.autofill.Dataset {
@@ -190,36 +214,15 @@ class PassAndroidAutofillService : AutofillService() {
             Intent(this, AutofillAuthActivity::class.java).apply {
                 putExtra(AutofillAuthActivity.EXTRA_ENTRY_PATH, entry.path)
                 putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
-                usernameId?.let { putExtra(AutofillAuthActivity.EXTRA_USERNAME_ID, it) }
-                passwordId?.let { putExtra(AutofillAuthActivity.EXTRA_PASSWORD_ID, it) }
+                form.putInto(this)
             }
         val sender =
             PendingIntent.getActivity(this, requestCode, authIntent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return buildDataset(label, listOfNotNull(usernameId, passwordId), sender, inlineSpec)
+        return buildDataset(label, form.ids, sender, inlineSpec)
     }
 
-    private fun buildLockedCardDataset(
-        fillTarget: String,
-        entry: PassEntry,
-        fields: CardFormFields,
-        requestCode: Int,
-        inlineSpec: InlinePresentationSpec?,
-    ): android.service.autofill.Dataset {
-        val label = "${entry.username}${entry.domain?.let { " ($it)" } ?: ""}"
-        val authIntent =
-            Intent(this, AutofillAuthActivity::class.java).apply {
-                putExtra(AutofillAuthActivity.EXTRA_ENTRY_PATH, entry.path)
-                putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
-                fields.putInto(this)
-            }
-        val sender =
-            PendingIntent.getActivity(this, requestCode, authIntent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return buildDataset(label, fields.ids, sender, inlineSpec)
-    }
-
-    private fun buildLoginSearchDataset(
-        usernameId: AutofillId?,
-        passwordId: AutofillId?,
+    private fun buildSearchDataset(
+        form: AutofillForm,
         requestCode: Int,
         inlineSpec: InlinePresentationSpec?,
         fillTarget: String,
@@ -227,14 +230,13 @@ class PassAndroidAutofillService : AutofillService() {
     ): android.service.autofill.Dataset {
         val searchIntent =
             Intent(this, AutofillSearchActivity::class.java).apply {
-                usernameId?.let { putExtra(AutofillSearchActivity.EXTRA_USERNAME_ID, it) }
-                passwordId?.let { putExtra(AutofillSearchActivity.EXTRA_PASSWORD_ID, it) }
+                form.putInto(this)
                 putExtra(AutofillSearchActivity.EXTRA_INITIAL_QUERY, initialQuery)
                 putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
             }
         val sender =
             PendingIntent.getActivity(this, requestCode, searchIntent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return buildDataset("search...", listOfNotNull(usernameId, passwordId), sender, inlineSpec)
+        return buildDataset("search...", form.ids, sender, inlineSpec)
     }
 
     private suspend fun loadIndexIfEmpty() {
@@ -244,9 +246,8 @@ class PassAndroidAutofillService : AutofillService() {
     private fun buildCreateDataset(
         initialPath: String,
         fillTarget: String,
-        ids: List<AutofillId>,
+        form: AutofillForm,
         inlineSpec: InlinePresentationSpec?,
-        putFields: Intent.() -> Unit,
     ): android.service.autofill.Dataset {
         val intent =
             Intent(this, AutofillCreateActivity::class.java).apply {
@@ -254,10 +255,10 @@ class PassAndroidAutofillService : AutofillService() {
                 action = UUID.randomUUID().toString()
                 putExtra(AutofillCreateActivity.EXTRA_INITIAL_PATH, initialPath)
                 putExtra(AutofillBaseActivity.EXTRA_FILL_TARGET, fillTarget)
-                putFields()
+                form.putInto(this)
             }
         val sender = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_MUTABLE)
-        return buildDataset("create entry", ids, sender, inlineSpec, filter = matchAnyText)
+        return buildDataset("create entry", form.ids, sender, inlineSpec, filter = matchAnyText)
     }
 
     private fun buildDataset(
@@ -273,7 +274,7 @@ class PassAndroidAutofillService : AutofillService() {
             }
         val inlinePresentation =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && inlineSpec != null) {
-                buildInlinePresentation(label, inlineSpec, sender)
+                buildInlinePresentation(label, inlineSpec)
             } else {
                 null
             }
@@ -303,7 +304,6 @@ class PassAndroidAutofillService : AutofillService() {
     private fun buildInlinePresentation(
         label: String,
         spec: InlinePresentationSpec,
-        authSender: PendingIntent,
     ): InlinePresentation? {
         if (!UiVersions.getVersions(spec.style).contains(UiVersions.INLINE_UI_VERSION_1)) return null
         val attributionIntent =
@@ -339,73 +339,35 @@ class PassAndroidAutofillService : AutofillService() {
         return null
     }
 
-    private fun findNode(
-        structure: AssistStructure,
-        predicate: (AssistStructure.ViewNode) -> Boolean,
-    ): AssistStructure.ViewNode? {
-        for (i in 0 until structure.windowNodeCount) {
-            val found = findNodeInTree(structure.getWindowNodeAt(i).rootViewNode, predicate)
-            if (found != null) return found
+    private fun collectFormNodes(structure: AssistStructure): List<FormNode> =
+        buildList {
+            for (i in 0 until structure.windowNodeCount) {
+                collectFormNodesInTree(structure.getWindowNodeAt(i).rootViewNode, this)
+            }
         }
-        return null
-    }
 
-    private fun findNodeInTree(
+    private fun collectFormNodesInTree(
         node: AssistStructure.ViewNode,
-        predicate: (AssistStructure.ViewNode) -> Boolean,
-    ): AssistStructure.ViewNode? {
-        if (node.autofillId != null && predicate(node)) return node
-        for (i in 0 until node.childCount) {
-            val found = findNodeInTree(node.getChildAt(i), predicate)
-            if (found != null) return found
-        }
-        return null
-    }
-
-    private fun isPasswordNode(node: AssistStructure.ViewNode): Boolean {
-        if (node.autofillHints?.any { it == View.AUTOFILL_HINT_PASSWORD } == true) return true
-        val inputType = node.inputType and InputType.TYPE_MASK_VARIATION
-        return inputType == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-            inputType == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-            inputType == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-            node.htmlInfo?.attributes?.any { it.first == "type" && it.second == "password" } == true
-    }
-
-    private fun isUsernameNode(node: AssistStructure.ViewNode): Boolean {
-        if (node.autofillHints?.any {
-                it == View.AUTOFILL_HINT_USERNAME ||
-                    it == View.AUTOFILL_HINT_EMAIL_ADDRESS ||
-                    it == View.AUTOFILL_HINT_PHONE
-            } == true
-        ) {
-            return true
-        }
-        val inputType = node.inputType
-        if ((inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-            (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
-            (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE
-        ) {
-            return true
-        }
-        val htmlAttrs = node.htmlInfo?.attributes ?: return false
-        val typeAttr = htmlAttrs.firstOrNull { it.first == "type" }?.second
-        if (typeAttr == "tel" || typeAttr == "email") return true
-        if (typeAttr == "text") {
-            val nameAttr = htmlAttrs.firstOrNull { it.first == "name" || it.first == "id" }?.second?.lowercase()
-            return nameAttr != null &&
-                (
-                    nameAttr.contains("email") || nameAttr.contains("user") || nameAttr.contains("login") ||
-                        nameAttr.contains("identifier") || nameAttr.contains("phone") ||
-                        nameAttr.contains("mobile") || nameAttr.contains("tel")
+        out: MutableList<FormNode>,
+    ) {
+        val id = node.autofillId
+        if (id != null) {
+            out +=
+                FormNode(
+                    id = id,
+                    autofillHints = node.autofillHints?.toList().orEmpty(),
+                    inputType = node.inputType,
+                    htmlAttributes =
+                        node.htmlInfo
+                            ?.attributes
+                            ?.map { it.first to it.second }
+                            .orEmpty(),
                 )
         }
-        return false
+        for (i in 0 until node.childCount) {
+            collectFormNodesInTree(node.getChildAt(i), out)
+        }
     }
-
-    private fun cardNodeFinder(field: CardField): (AssistStructure.ViewNode) -> Boolean =
-        { node -> classifyCardField(node.autofillHints, node.htmlAttributes()) == field }
-
-    private fun AssistStructure.ViewNode.htmlAttributes(): List<Pair<String, String>>? = htmlInfo?.attributes?.map { it.first to it.second }
 
     private companion object {
         val matchAnyText: Pattern = Pattern.compile("(?s).*")

@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.zangetsu101.pass.autofill
+
+import android.content.Context
+import android.content.Intent
+import android.text.InputType
+import android.view.View
+import androidx.autofill.HintConstants
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30, 35])
+class AutofillFormTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+
+    private fun nextId() = View(context).autofillId
+
+    @Test
+    fun `native 2FA and SMS OTP hints classify a standalone OTP form`() {
+        val tfaId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(tfaId))),
+            classifyForm(listOf(FormNode(tfaId, autofillHints = listOf(HintConstants.AUTOFILL_HINT_2FA_APP_OTP)))),
+        )
+
+        val smsId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(smsId))),
+            classifyForm(listOf(FormNode(smsId, autofillHints = listOf(HintConstants.AUTOFILL_HINT_SMS_OTP)))),
+        )
+    }
+
+    @Test
+    fun `web one-time-code hints and Chrome ONE_TIME_CODE types classify an OTP form`() {
+        val hintId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(hintId))),
+            classifyForm(listOf(FormNode(hintId, autofillHints = listOf("section-2fa", "one-time-code")))),
+        )
+
+        val htmlAutocompleteId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(htmlAutocompleteId))),
+            classifyForm(listOf(FormNode(htmlAutocompleteId, htmlAttributes = listOf("autocomplete" to "one-time-code")))),
+        )
+
+        val chromeId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(chromeId))),
+            classifyForm(listOf(FormNode(chromeId, htmlAttributes = listOf("computed-autofill-hints" to "ONE_TIME_CODE")))),
+        )
+    }
+
+    @Test
+    fun `a tel or phone OTP input is classified as OTP and not as a username`() {
+        val webTelId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(webTelId))),
+            classifyForm(
+                listOf(
+                    FormNode(
+                        webTelId,
+                        inputType = InputType.TYPE_CLASS_PHONE,
+                        autofillHints = listOf("one-time-code"),
+                        htmlAttributes = listOf("type" to "tel"),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `tight OTP name and id heuristics classify an OTP form without matching unrelated words`() {
+        val totpId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(totpId))),
+            classifyForm(listOf(FormNode(totpId, htmlAttributes = listOf("type" to "text", "name" to "totp_code")))),
+        )
+
+        val camelId = nextId()
+        assertEquals(
+            AutofillForm.Otp(OtpFormFields(listOf(camelId))),
+            classifyForm(listOf(FormNode(camelId, htmlAttributes = listOf("type" to "text", "id" to "otpCode")))),
+        )
+
+        assertNull(
+            classifyForm(listOf(FormNode(nextId(), htmlAttributes = listOf("type" to "text", "name" to "laptop")))),
+        )
+        assertNull(
+            classifyForm(listOf(FormNode(nextId(), htmlAttributes = listOf("type" to "text", "id" to "prototype")))),
+        )
+    }
+
+    @Test
+    fun `positioned SMS OTP hints sort split-digit boxes by character position`() {
+        val box1 = nextId()
+        val box2 = nextId()
+        val box3 = nextId()
+        val box4 = nextId()
+        val box5 = nextId()
+        val box6 = nextId()
+
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(box3, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(3))),
+                    FormNode(box1, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(1))),
+                    FormNode(box6, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(6))),
+                    FormNode(box2, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(2))),
+                    FormNode(box5, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(5))),
+                    FormNode(box4, autofillHints = listOf(HintConstants.generateSmsOtpHintForCharacterPosition(4))),
+                ),
+            )
+
+        assertEquals(AutofillForm.Otp(OtpFormFields(listOf(box1, box2, box3, box4, box5, box6))), form)
+    }
+
+    @Test
+    fun `six unpositioned OTP nodes are kept in tree order as split-digit boxes`() {
+        val boxes = List(6) { nextId() }
+        val nodes = boxes.map { FormNode(it, autofillHints = listOf(HintConstants.AUTOFILL_HINT_2FA_APP_OTP)) }
+
+        assertEquals(AutofillForm.Otp(OtpFormFields(boxes)), classifyForm(nodes))
+    }
+
+    @Test
+    fun `two non-single-char OTP nodes fall back to the first box`() {
+        val first = nextId()
+        val second = nextId()
+        val nodes =
+            listOf(
+                FormNode(first, autofillHints = listOf("one-time-code")),
+                FormNode(second, autofillHints = listOf("one-time-code")),
+            )
+
+        assertEquals(AutofillForm.Otp(OtpFormFields(listOf(first))), classifyForm(nodes))
+    }
+
+    @Test
+    fun `a masked password field with an explicit one-time-code hint classifies as OTP`() {
+        val otpId = nextId()
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(
+                        otpId,
+                        autofillHints = listOf("one-time-code"),
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                        htmlAttributes = listOf("type" to "password"),
+                    ),
+                ),
+            )
+
+        assertEquals(AutofillForm.Otp(OtpFormFields(listOf(otpId))), form)
+    }
+
+    @Test
+    fun `a password field without an explicit OTP hint stays a login form`() {
+        val passwordId = nextId()
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(
+                        passwordId,
+                        autofillHints = listOf(View.AUTOFILL_HINT_PASSWORD),
+                        htmlAttributes = listOf("type" to "password", "name" to "otp"),
+                    ),
+                ),
+            )
+
+        assertEquals(AutofillForm.Login(usernameId = null, passwordId = passwordId), form)
+    }
+
+    @Test
+    fun `login and OTP on the same screen classify as a combined login form`() {
+        val userId = nextId()
+        val passId = nextId()
+        val otpId = nextId()
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(userId, autofillHints = listOf(View.AUTOFILL_HINT_USERNAME)),
+                    FormNode(passId, autofillHints = listOf(View.AUTOFILL_HINT_PASSWORD)),
+                    FormNode(otpId, autofillHints = listOf(HintConstants.AUTOFILL_HINT_2FA_APP_OTP)),
+                ),
+            )
+
+        assertEquals(AutofillForm.Login(userId, passId, OtpFormFields(listOf(otpId))), form)
+        assertEquals(listOf(userId, passId, otpId), form?.ids)
+    }
+
+    @Test
+    fun `card fields take precedence over login and OTP fields`() {
+        val cardId = nextId()
+        val cvvId = nextId()
+        val userId = nextId()
+        val otpId = nextId()
+        val form =
+            classifyForm(
+                listOf(
+                    FormNode(userId, autofillHints = listOf(View.AUTOFILL_HINT_USERNAME)),
+                    FormNode(cardId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_NUMBER)),
+                    FormNode(cvvId, autofillHints = listOf(View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE)),
+                    FormNode(otpId, autofillHints = listOf("one-time-code")),
+                ),
+            )
+
+        assertEquals(
+            AutofillForm.Card(CardFormFields(cardId, cvvId, null, null, null, null, null, null)),
+            form,
+        )
+    }
+
+    @Test
+    fun `every AutofillForm kind round-trips through an Intent`() {
+        val forms =
+            listOf(
+                AutofillForm.Login(nextId(), nextId()),
+                AutofillForm.Login(nextId(), nextId(), OtpFormFields(listOf(nextId()))),
+                AutofillForm.Card(CardFormFields(nextId(), nextId(), nextId(), nextId(), nextId(), nextId(), 2, 4)),
+                AutofillForm.Otp(OtpFormFields(List(6) { nextId() })),
+            )
+
+        for (form in forms) {
+            val intent = Intent()
+            form.putInto(intent)
+            assertEquals(form, AutofillForm.from(intent))
+        }
+        assertNull(AutofillForm.from(Intent()))
+    }
+}

@@ -216,6 +216,128 @@ class AutofillHistoryTest {
             broken.record("payments.google.com", master)
         }
 
+    @Test
+    fun `OTP suggestions rank remembered OTP, then remembered login, then domain matches, then otp folder matches`() =
+        testScope.runTest {
+            val rememberedOtp = entry("otp/other/alice")
+            val rememberedLogin = entry("work/git/alice")
+            val domainMatch = entry("github.com/bob")
+            val otpDashMatch = entry("otp/github-com/carol")
+            val otpLabelMatch = entry("otp/github/dave")
+            val unrelatedOtp = entry("otp/gitlab/erin")
+            val indexed = listOf(rememberedOtp, rememberedLogin, domainMatch, otpDashMatch, otpLabelMatch, unrelatedOtp, visa)
+
+            history.record("web:github.com", rememberedLogin, FillKind.Login)
+            history.record("web:github.com", rememberedOtp, FillKind.Otp)
+
+            assertEquals(
+                listOf(rememberedOtp, rememberedLogin, domainMatch, otpDashMatch, otpLabelMatch),
+                history.suggestOtp(
+                    fillTarget = "web:github.com",
+                    legacyFillTarget = "github.com",
+                    matches = listOf(visa, domainMatch),
+                    indexedEntries = indexed,
+                    webDomain = "github.com",
+                    packageName = "com.android.chrome",
+                ),
+            )
+        }
+
+    @Test
+    fun `an OTP fill is remembered separately from login and card history on the same target`() =
+        testScope.runTest {
+            val loginEntry = entry("github.com/alice")
+            val otpEntry = entry("otp/github/alice")
+            val indexed = listOf(loginEntry, otpEntry, visa)
+
+            history.record("web:github.com", loginEntry, FillKind.Login)
+            history.record("web:github.com", otpEntry, FillKind.Otp)
+            history.record("github.com", master, FillKind.Card)
+
+            assertEquals(
+                listOf(loginEntry),
+                history.suggestLogins("web:github.com", "github.com", listOf(loginEntry), indexed),
+            )
+            assertEquals(
+                listOf(otpEntry, loginEntry),
+                history.suggestOtp("web:github.com", "github.com", listOf(loginEntry), indexed, "github.com", "com.android.chrome"),
+            )
+            assertEquals(listOf(master, visa, amex), history.rank("github.com", cards))
+        }
+
+    @Test
+    fun `OTP folder matching resolves subdomains, ccSLDs, and native app packages without matching generic prefixes`() =
+        testScope.runTest {
+            val googleOtp = entry("otp/google/alice")
+            val loginFolderOtp = entry("otp/login/trap")
+            val discordOtp = entry("otp/discord/alice")
+            val androidFolderOtp = entry("otp/android/trap")
+            val indexed = listOf(googleOtp, loginFolderOtp, discordOtp, androidFolderOtp)
+
+            assertEquals(
+                listOf(googleOtp),
+                history.suggestOtp(
+                    fillTarget = "web:login.google.co.uk",
+                    legacyFillTarget = "login.google.co.uk",
+                    matches = emptyList(),
+                    indexedEntries = indexed,
+                    webDomain = "login.google.co.uk",
+                    packageName = "com.android.chrome",
+                ),
+            )
+
+            assertEquals(
+                listOf(discordOtp),
+                history.suggestOtp(
+                    fillTarget = "app:com.discord.android",
+                    legacyFillTarget = "com.discord.android",
+                    matches = emptyList(),
+                    indexedEntries = indexed,
+                    webDomain = null,
+                    packageName = "com.discord.android",
+                ),
+            )
+        }
+
+    @Test
+    fun `OTP suggestions deduplicate entries and fall back to matches when the history read fails`() =
+        testScope.runTest {
+            val shared = entry("github.com/alice")
+            val otpFolder = entry("otp/github-com/alice")
+            val indexed = listOf(shared, otpFolder)
+
+            history.record("web:github.com", shared, FillKind.Login)
+            history.record("web:github.com", shared, FillKind.Otp)
+
+            assertEquals(
+                listOf(shared, otpFolder),
+                history.suggestOtp("web:github.com", "github.com", listOf(shared), indexed, "github.com", "com.android.chrome"),
+            )
+
+            val broken = AutofillHistory(FailingWriteStore(flow { error("broken store") }))
+            assertEquals(
+                listOf(shared, otpFolder),
+                broken.suggestOtp("web:github.com", "github.com", listOf(visa, shared), indexed, "github.com", "com.android.chrome"),
+            )
+        }
+
+    @Test
+    fun `an OTP entry directly under otp root without an issuer folder is not matched as issuer otp`() =
+        testScope.runTest {
+            val flatOtp = entry("otp/alice")
+            assertEquals(
+                emptyList<PassEntry>(),
+                history.suggestOtp(
+                    "web:otp.example.com",
+                    "otp.example.com",
+                    emptyList(),
+                    listOf(flatOtp),
+                    "otp.example.com",
+                    "com.otp.app",
+                ),
+            )
+        }
+
     private class FailingWriteStore(
         override val data: Flow<Preferences>,
     ) : DataStore<Preferences> {
