@@ -135,31 +135,13 @@ class UpdateSheetsTest {
     @Test
     fun `the release notes sheet shows fallback text when an update carries no note entries`() =
         runComposeUiTest {
-            val http = FakeUpdateHttp()
             val v04 = release(26110100, versionName = "0.4.0")
-            val manager =
-                UpdateManager(
-                    releaseSource = GitHubReleaseSource(http),
-                    downloader = ApkDownloader(http, File(tempDir.root, "updates"), Dispatchers.Unconfined),
-                    installer = FakeApkInstaller(),
-                    preferences = preferences,
+            openNotesSheet(
+                UpdateState(
                     installed = InstalledVersion(4, "0.3.0"),
-                    clock = FakeClock(1_800_000_000_000L),
-                    scope = scope,
-                )
-
-            setContent {
-                UpdateSheets(
-                    state =
-                        UpdateState(
-                            installed = InstalledVersion(4, "0.3.0"),
-                            available = AvailableUpdate(release = v04, notes = emptyList()),
-                        ),
-                    viewModel = UpdateViewModel(manager),
-                    notesOpen = true,
-                    onCloseNotes = {},
-                )
-            }
+                    available = AvailableUpdate(release = v04, notes = emptyList()),
+                ),
+            )
 
             onNodeWithText("v0.4.0 · release notes").assertIsDisplayed()
             onNodeWithText("no release notes").assertIsDisplayed()
@@ -205,16 +187,7 @@ class UpdateSheetsTest {
         http: FakeUpdateHttp,
         channel: UpdateChannel = UpdateChannel.STABLE,
     ) {
-        val manager =
-            UpdateManager(
-                releaseSource = GitHubReleaseSource(http),
-                downloader = ApkDownloader(http, File(tempDir.root, "updates"), Dispatchers.Unconfined),
-                installer = FakeApkInstaller(),
-                preferences = preferences,
-                installed = InstalledVersion(4, "0.3.0"),
-                clock = FakeClock(1_800_000_000_000L),
-                scope = scope,
-            )
+        val manager = updateManager(http)
         val state =
             runBlocking {
                 if (channel == UpdateChannel.NIGHTLY) {
@@ -224,7 +197,13 @@ class UpdateSheetsTest {
                 }
                 manager.state.first { it.available != null }
             }
+        openNotesSheet(state, manager)
+    }
 
+    private fun ComposeUiTest.openNotesSheet(
+        state: UpdateState,
+        manager: UpdateManager = updateManager(FakeUpdateHttp()),
+    ) {
         setContent {
             UpdateSheets(
                 state = state,
@@ -234,4 +213,15 @@ class UpdateSheetsTest {
             )
         }
     }
+
+    private fun updateManager(http: FakeUpdateHttp): UpdateManager =
+        UpdateManager(
+            releaseSource = GitHubReleaseSource(http),
+            downloader = ApkDownloader(http, File(tempDir.root, "updates"), Dispatchers.Unconfined),
+            installer = FakeApkInstaller(),
+            preferences = preferences,
+            installed = InstalledVersion(4, "0.3.0"),
+            clock = FakeClock(1_800_000_000_000L),
+            scope = scope,
+        )
 }

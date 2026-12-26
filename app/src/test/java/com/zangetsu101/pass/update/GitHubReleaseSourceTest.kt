@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.update
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -81,6 +82,34 @@ class GitHubReleaseSourceTest {
             )
 
             assertEquals(listOf(6L, 5L, 4L, 3L, 2L), stableVersionCodes())
+        }
+
+    @Test
+    fun `stable resolves metadata requests within a batch concurrently`() =
+        runTest {
+            http.listReleases(
+                ciRelease("v0.5.0", 5, novemberDay = 5),
+                ciRelease("v0.4.0", 4, novemberDay = 4),
+            )
+            var inFlight = 0
+            val bothStarted = CompletableDeferred<Unit>()
+            val concurrentHttp =
+                object : UpdateHttp by http {
+                    override suspend fun getText(
+                        url: String,
+                        accept: String?,
+                    ): String {
+                        if (url.endsWith("/release-meta.json")) {
+                            if (++inFlight == 2) bothStarted.complete(Unit)
+                            bothStarted.await()
+                        }
+                        return http.getText(url, accept)
+                    }
+                }
+
+            val releases = GitHubReleaseSource(concurrentHttp).releases(UpdateChannel.STABLE)
+
+            assertEquals(listOf(5L, 4L), releases.map { it.versionCode })
         }
 
     @Test
