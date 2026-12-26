@@ -95,6 +95,20 @@ class UpdateSheetsTest {
         }
 
     @Test
+    fun `the release notes sheet shows fallback text when a single release has blank notes`() =
+        runComposeUiTest {
+            val http = FakeUpdateHttp()
+            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "## What's changed")
+            http.publishOnGitHub(v04)
+
+            openNotesSheet(http)
+
+            onNodeWithText("v0.4.0 · release notes").assertIsDisplayed()
+            onNodeWithText("no release notes").assertIsDisplayed()
+            onNodeWithText("v0.4.0").assertDoesNotExist()
+        }
+
+    @Test
     fun `the release notes sheet shows fallback text when a release has blank notes`() =
         runComposeUiTest {
             val http = FakeUpdateHttp()

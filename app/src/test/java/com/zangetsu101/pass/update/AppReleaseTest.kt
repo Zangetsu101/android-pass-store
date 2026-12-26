@@ -83,20 +83,36 @@ class AppReleaseTest {
     }
 
     @Test
-    fun `selectUpdate strips leading What's changed heading but keeps custom headings`() {
+    fun `selectUpdate strips leading What's changed heading`() {
         val r1 = release(10, versionName = "0.4.0").copy(notes = "## What's changed\n\n- a")
-        val r2 = release(20, versionName = "0.5.0").copy(notes = "## Highlights\n\n- b")
-        val r3 = release(30, versionName = "0.6.0").copy(notes = "## What’s Changed\n- c")
-        val r4 = release(40, versionName = "0.7.0").copy(notes = "## What's changed")
+        val r2 = release(20, versionName = "0.5.0").copy(notes = "## What’s Changed\n- b")
+        val r3 = release(30, versionName = "0.6.0").copy(notes = "## What's changed")
 
-        val update = selectUpdate(listOf(r1, r2, r3, r4), UpdateChannel.STABLE, installedVersionCode = 1)
+        val update = selectUpdate(listOf(r1, r2, r3), UpdateChannel.STABLE, installedVersionCode = 1)
 
         assertEquals(
             listOf(
-                VersionNotes("0.7.0", ""),
-                VersionNotes("0.6.0", "- c"),
-                VersionNotes("0.5.0", "## Highlights\n\n- b"),
+                VersionNotes("0.6.0", ""),
+                VersionNotes("0.5.0", "- b"),
                 VersionNotes("0.4.0", "- a"),
+            ),
+            update?.notes,
+        )
+    }
+
+    @Test
+    fun `selectUpdate keeps custom and mid-body headings intact`() {
+        val r1 = release(10, versionName = "0.4.0").copy(notes = "## Highlights\n\n- a")
+        val r2 = release(20, versionName = "0.5.0").copy(notes = "## What's changed in 0.5\n\n- b")
+        val r3 = release(30, versionName = "0.6.0").copy(notes = "Summary.\n\n## What's changed\n- c")
+
+        val update = selectUpdate(listOf(r1, r2, r3), UpdateChannel.STABLE, installedVersionCode = 1)
+
+        assertEquals(
+            listOf(
+                VersionNotes("0.6.0", "Summary.\n\n## What's changed\n- c"),
+                VersionNotes("0.5.0", "## What's changed in 0.5\n\n- b"),
+                VersionNotes("0.4.0", "## Highlights\n\n- a"),
             ),
             update?.notes,
         )

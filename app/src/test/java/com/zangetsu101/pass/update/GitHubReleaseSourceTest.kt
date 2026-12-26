@@ -133,9 +133,10 @@ class GitHubReleaseSourceTest {
         }
 
     @Test
-    fun `a release without metadata, such as v0_3_0, is skipped`() =
+    fun `a release without metadata, such as v0_3_0, is skipped without falling back to latest`() =
         runTest {
             http.listReleases(ciRelease("v0.3.0", 0, novemberDay = 1, withMeta = false))
+            http.status("$GITHUB_API/releases/latest", 500)
 
             assertEquals(emptyList<AppRelease>(), source.releases(UpdateChannel.STABLE))
         }
@@ -208,11 +209,13 @@ class GitHubReleaseSourceTest {
     fun `nightly keeps the five newest releases when a stable release is already among them`() =
         runTest {
             http.listReleases(
-                *(1..6).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
-                ciRelease("v0.4.0", 26112800, novemberDay = 7),
+                ciRelease("v0.3.0", 26110100, novemberDay = 1),
+                *(2..5).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
+                ciRelease("v0.4.0", 26112800, novemberDay = 6),
+                ciRelease("nightly-7", 7L, novemberDay = 7, prerelease = true),
             )
 
-            assertEquals(listOf(26112800L, 6L, 5L, 4L, 3L), nightlyVersionCodes())
+            assertEquals(listOf(7L, 26112800L, 5L, 4L, 3L), nightlyVersionCodes())
         }
 
     @Test
@@ -220,7 +223,19 @@ class GitHubReleaseSourceTest {
         runTest {
             http.listReleases(
                 ciRelease("v0.4.0", 26112800, novemberDay = 1),
-                *(2..7).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
+                *(2..6).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
+            )
+
+            assertEquals(listOf(6L, 5L, 4L, 3L, 2L, 26112800L), nightlyVersionCodes())
+        }
+
+    @Test
+    fun `nightly fallback skips unusable stable releases to find an older usable stable release`() =
+        runTest {
+            http.listReleases(
+                ciRelease("v0.4.0", 26112800, novemberDay = 1),
+                ciRelease("v0.5.0", 26112900, novemberDay = 2, withMeta = false),
+                *(3..7).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
             )
 
             assertEquals(listOf(7L, 6L, 5L, 4L, 3L, 26112800L), nightlyVersionCodes())
