@@ -25,12 +25,39 @@ class GitHubReleaseSource
         private val json = Json { ignoreUnknownKeys = true }
 
         override suspend fun releases(channel: UpdateChannel): List<AppRelease> {
+            val published =
+                parse<List<GitHubRelease>>(http.getText("$API/releases?per_page=30", GITHUB_JSON))
+                    .filterNot { it.draft }
+                    .sortedByDescending { it.publishedAt.orEmpty() }
             val candidates =
                 when (channel) {
-                    UpdateChannel.STABLE -> listOfNotNull(latestStable())
-                    UpdateChannel.NIGHTLY -> nightlyCandidates()
+                    UpdateChannel.STABLE -> published.filterNot { it.prerelease }
+                    UpdateChannel.NIGHTLY -> published
                 }
-            return candidates.mapNotNull { resolve(it) }
+            val (resolved, visited) = resolveUpTo(candidates, MAX_RELEASE_NOTES)
+            if (resolved.any { !it.prerelease }) return resolved
+            // Nightly releases can push every stable release off page 1 or past the newest MAX_RELEASE_NOTES.
+            val fallbackStable =
+                candidates
+                    .drop(visited)
+                    .filterNot { it.prerelease }
+                    .firstNotNullOfOrNull { resolve(it) }
+                    ?: if (published.none { !it.prerelease }) latestStable()?.let { resolve(it) } else null
+            return resolved + listOfNotNull(fallbackStable)
+        }
+
+        private suspend fun resolveUpTo(
+            candidates: List<GitHubRelease>,
+            limit: Int,
+        ): Pair<List<AppRelease>, Int> {
+            val resolved = mutableListOf<AppRelease>()
+            var visited = 0
+            for (candidate in candidates) {
+                if (resolved.size >= limit) break
+                visited++
+                resolve(candidate)?.let { resolved += it }
+            }
+            return resolved to visited
         }
 
         private suspend fun latestStable(): GitHubRelease? =
@@ -40,15 +67,6 @@ class GitHubReleaseSource
                 // GitHub answers 404 when the repository has no published stable release.
                 if (notFound.status == 404) null else throw notFound
             }
-
-        private suspend fun nightlyCandidates(): List<GitHubRelease> {
-            val published = parse<List<GitHubRelease>>(http.getText("$API/releases?per_page=30", GITHUB_JSON)).filterNot { it.draft }
-            val newest = published.sortedByDescending { it.publishedAt.orEmpty() }
-            val prereleases = newest.filter { it.prerelease }.take(MAX_PRERELEASES)
-            // Nightly releases can push every stable release off the first page.
-            val stable = newest.firstOrNull { !it.prerelease } ?: latestStable()
-            return prereleases + listOfNotNull(stable)
-        }
 
         /** Returns null for a release that lacks one of the three assets or has malformed metadata. */
         private suspend fun resolve(release: GitHubRelease): AppRelease? {
@@ -83,7 +101,6 @@ class GitHubReleaseSource
             const val META_ASSET = "release-meta.json"
             private const val API = "https://api.github.com/repos/$REPOSITORY"
             private const val GITHUB_JSON = "application/vnd.github+json"
-            private const val MAX_PRERELEASES = 5
         }
     }
 

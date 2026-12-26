@@ -16,18 +16,90 @@ class AppReleaseTest {
     private val nightly = release(26112814, prerelease = true)
 
     @Test
-    fun `stable offers the highest stable release and ignores prereleases`() {
+    fun `stable offers the highest stable release with notes from all newer stable releases and ignores prereleases`() {
         val update = selectUpdate(listOf(olderStable, nightly, stable), UpdateChannel.STABLE, installedVersionCode = 4)
 
-        assertEquals(stable, update)
+        assertEquals(
+            AvailableUpdate(
+                release = stable,
+                notes =
+                    listOf(
+                        VersionNotes(stable.versionName, stable.notes),
+                        VersionNotes(olderStable.versionName, olderStable.notes),
+                    ),
+            ),
+            update,
+        )
     }
 
     @Test
-    fun `nightly offers the highest versionCode of prereleases and stable releases`() {
-        assertEquals(nightly, selectUpdate(listOf(stable, nightly), UpdateChannel.NIGHTLY, installedVersionCode = 4))
+    fun `nightly offers the highest versionCode and includes notes across prereleases and stable releases`() {
+        assertEquals(
+            AvailableUpdate(
+                release = nightly,
+                notes =
+                    listOf(
+                        VersionNotes(nightly.versionName, nightly.notes),
+                        VersionNotes(stable.versionName, stable.notes),
+                    ),
+            ),
+            selectUpdate(listOf(stable, nightly), UpdateChannel.NIGHTLY, installedVersionCode = 4),
+        )
 
         val newerStable = release(26112900)
-        assertEquals(newerStable, selectUpdate(listOf(newerStable, nightly), UpdateChannel.NIGHTLY, installedVersionCode = 4))
+        assertEquals(
+            AvailableUpdate(
+                release = newerStable,
+                notes =
+                    listOf(
+                        VersionNotes(newerStable.versionName, newerStable.notes),
+                        VersionNotes(nightly.versionName, nightly.notes),
+                    ),
+            ),
+            selectUpdate(listOf(newerStable, nightly), UpdateChannel.NIGHTLY, installedVersionCode = 4),
+        )
+    }
+
+    @Test
+    fun `selectUpdate caps included release notes at five newest versions`() {
+        val releases =
+            (1L..7L).map { code ->
+                release(code, versionName = "0.$code.0").copy(notes = "## What's changed\n\n- change $code")
+            }
+
+        val update = selectUpdate(releases, UpdateChannel.STABLE, installedVersionCode = 0)
+
+        assertEquals(releases.last(), update?.release)
+        assertEquals(
+            listOf(
+                VersionNotes("0.7.0", "- change 7"),
+                VersionNotes("0.6.0", "- change 6"),
+                VersionNotes("0.5.0", "- change 5"),
+                VersionNotes("0.4.0", "- change 4"),
+                VersionNotes("0.3.0", "- change 3"),
+            ),
+            update?.notes,
+        )
+    }
+
+    @Test
+    fun `selectUpdate strips leading What's changed heading but keeps custom headings`() {
+        val r1 = release(10, versionName = "0.4.0").copy(notes = "## What's changed\n\n- a")
+        val r2 = release(20, versionName = "0.5.0").copy(notes = "## Highlights\n\n- b")
+        val r3 = release(30, versionName = "0.6.0").copy(notes = "## What’s Changed\n- c")
+        val r4 = release(40, versionName = "0.7.0").copy(notes = "## What's changed")
+
+        val update = selectUpdate(listOf(r1, r2, r3, r4), UpdateChannel.STABLE, installedVersionCode = 1)
+
+        assertEquals(
+            listOf(
+                VersionNotes("0.7.0", ""),
+                VersionNotes("0.6.0", "- c"),
+                VersionNotes("0.5.0", "## Highlights\n\n- b"),
+                VersionNotes("0.4.0", "- a"),
+            ),
+            update?.notes,
+        )
     }
 
     @Test
@@ -43,7 +115,10 @@ class AppReleaseTest {
         assertNull(selectUpdate(listOf(stable, nightly), UpdateChannel.STABLE, installedNightly))
 
         val nextStable = release(26113000)
-        assertEquals(nextStable, selectUpdate(listOf(stable, nextStable), UpdateChannel.STABLE, installedNightly))
+        assertEquals(
+            AvailableUpdate(nextStable, listOf(VersionNotes(nextStable.versionName, nextStable.notes))),
+            selectUpdate(listOf(stable, nextStable), UpdateChannel.STABLE, installedNightly),
+        )
     }
 
     @ParameterizedTest(name = "{0}: {1} ms after the last check is due = {2}")
