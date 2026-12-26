@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -46,7 +47,7 @@ import java.util.Locale
 fun UpdateState.tone(): Color =
     when {
         download is DownloadStatus.Failed -> PassColorsDark.Danger
-        available?.prerelease == true -> PassColorsDark.Warning
+        available?.release?.prerelease == true -> PassColorsDark.Warning
         else -> PassColorsDark.Accent
     }
 
@@ -97,7 +98,7 @@ private fun UpdateCardContent(
     onCloseError: () -> Unit,
 ) {
     val tone = state.tone()
-    val release = state.available
+    val release = state.available?.release
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         when (val download = state.download) {
             is DownloadStatus.Downloading -> {
@@ -188,11 +189,11 @@ fun UpdateSheets(
     notesOpen: Boolean,
     onCloseNotes: () -> Unit,
 ) {
-    val release = state.available
-    if (notesOpen && release != null) {
+    val update = state.available
+    if (notesOpen && update != null) {
         PassBottomSheet(onDismissRequest = onCloseNotes) {
             ReleaseNotesContent(
-                release = release,
+                update = update,
                 tone = state.tone(),
                 onInstall = {
                     onCloseNotes()
@@ -228,10 +229,11 @@ fun UpdateSheets(
 
 @Composable
 private fun ReleaseNotesContent(
-    release: AppRelease,
+    update: AvailableUpdate,
     tone: Color,
     onInstall: () -> Unit,
 ) {
+    val release = update.release
     Column(
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -240,9 +242,7 @@ private fun ReleaseNotesContent(
             "v${release.versionName} · release notes",
             style = PassType.Body.copy(color = tone, fontWeight = FontWeight.Bold),
         )
-        Text(
-            release.notes.ifBlank { "no release notes" },
-            style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -251,7 +251,27 @@ private fun ReleaseNotesContent(
                     .border(1.dp, PassColorsDark.Border, PassShapes.small)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 9.dp),
-        )
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val entries = update.notes.ifEmpty { listOf(VersionNotes(release.versionCode, release.versionName, "")) }
+            val showHeaders = entries.size > 1
+            entries.forEachIndexed { index, entry ->
+                if (index > 0) HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
+                val body = if (showHeaders) stripWhatsChangedHeading(entry.notes) else entry.notes
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (showHeaders) {
+                        Text(
+                            "v${entry.versionName}",
+                            style = PassType.Caption.copy(color = tone, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                    Text(
+                        body.ifBlank { "no release notes" },
+                        style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
+                    )
+                }
+            }
+        }
         val size = formatSize(release.apkSizeBytes)
         Text(
             if (size == null) "download & install" else "download & install ($size)",
@@ -292,6 +312,10 @@ private fun InstallPermissionContent(
 
 internal fun formatSize(bytes: Long): String? = if (bytes <= 0) null else String.format(Locale.ROOT, "%.1f mb", bytes / 1_048_576.0)
 
+private val WHATS_CHANGED_HEADING = Regex("""^##\s+what['’]s changed\s*(\n|$)""", RegexOption.IGNORE_CASE)
+
+private fun stripWhatsChangedHeading(notes: String): String = notes.replaceFirst(WHATS_CHANGED_HEADING, "").trim()
+
 // ── Previews ─────────────────────────────────────────────────────────────────────
 
 private val previewRelease =
@@ -321,20 +345,27 @@ private fun PreviewCard(state: UpdateState) {
     }
 }
 
+private val previewUpdate =
+    AvailableUpdate(
+        release = previewRelease,
+        notes = listOf(previewRelease.toVersionNotes()),
+    )
+
 @Preview(name = "update · stable")
 @Composable
 private fun StableUpdatePreview() {
-    PreviewCard(UpdateState(InstalledVersion(4, "0.3.0"), available = previewRelease))
+    PreviewCard(UpdateState(InstalledVersion(4, "0.3.0"), available = previewUpdate))
 }
 
 @Preview(name = "update · nightly")
 @Composable
 private fun NightlyUpdatePreview() {
+    val nightlyRelease = previewRelease.copy(versionName = "0.3.0-nightly.26112814", prerelease = true)
     PreviewCard(
         UpdateState(
             InstalledVersion(4, "0.3.0"),
             channel = UpdateChannel.NIGHTLY,
-            available = previewRelease.copy(versionName = "0.3.0-nightly.26112814", prerelease = true),
+            available = AvailableUpdate(nightlyRelease, listOf(nightlyRelease.toVersionNotes())),
         ),
     )
 }
@@ -342,7 +373,7 @@ private fun NightlyUpdatePreview() {
 @Preview(name = "update · downloading")
 @Composable
 private fun DownloadingPreview() {
-    PreviewCard(UpdateState(InstalledVersion(4, "0.3.0"), available = previewRelease, download = DownloadStatus.Downloading(42)))
+    PreviewCard(UpdateState(InstalledVersion(4, "0.3.0"), available = previewUpdate, download = DownloadStatus.Downloading(42)))
 }
 
 @Preview(name = "update · checksum mismatch")
@@ -351,7 +382,7 @@ private fun ChecksumMismatchPreview() {
     PreviewCard(
         UpdateState(
             InstalledVersion(4, "0.3.0"),
-            available = previewRelease,
+            available = previewUpdate,
             download = DownloadStatus.Failed(UpdateManager.CHECKSUM_MISMATCH),
         ),
     )

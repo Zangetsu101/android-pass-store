@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -73,7 +74,7 @@ class UpdateManagerTest {
         http.publishOnGitHub(*releases, apk = apkBytes)
         val manager = manager(installed)
         manager.checkNow().join()
-        manager.awaitState { it.available == offered }
+        manager.awaitState { it.available?.release == offered }
         return manager
     }
 
@@ -92,7 +93,7 @@ class UpdateManagerTest {
             manager.checkNow().join()
 
             val state = manager.awaitState { it.available != null && it.check != CheckStatus.Checking }
-            assertEquals(stable, state.available)
+            assertEquals(stable, state.available?.release)
             assertTrue(state.showBanner)
             assertFalse(state.showSettingsDot)
             assertEquals(CheckStatus.Idle, state.check)
@@ -133,7 +134,7 @@ class UpdateManagerTest {
 
             manager.checkIfDue().join()
 
-            assertEquals(stable, manager.awaitState { it.available != null }.available)
+            assertEquals(stable, manager.awaitState { it.available != null }.available?.release)
             assertEquals(1_800_000_000_000L, prefs.lastUpdateCheckEpochMs.first())
         }
 
@@ -152,27 +153,28 @@ class UpdateManagerTest {
 
             advanceClock(hours = 24)
             manager.checkIfDue().join()
-            assertEquals(nightly, manager.awaitState { it.available != null }.available)
+            assertEquals(nightly, manager.awaitState { it.available != null }.available?.release)
             assertEquals(1_800_090_000_000L, prefs.lastUpdateCheckEpochMs.first())
         }
 
     @Test
     fun `the manual check ignores the interval`() =
         runUpdateTest {
+            http.listReleases()
             val manager = manager()
             manager.checkNow().join()
             http.publishOnGitHub(stable)
 
             manager.checkNow().join()
 
-            assertEquals(stable, manager.awaitState { it.available != null }.available)
+            assertEquals(stable, manager.awaitState { it.available != null }.available?.release)
         }
 
     @Test
     fun `the automatic check reuses a check that runs`() =
         runUpdateTest {
             http.publishOnGitHub(stable)
-            val gate = http.hold("$GITHUB_API/releases/latest")
+            val gate = http.hold("$GITHUB_API/releases?per_page=30")
             val manager = manager()
 
             val first = manager.checkIfDue()
@@ -182,14 +184,14 @@ class UpdateManagerTest {
             assertSame(first, second)
             gate.complete(Unit)
             second.join()
-            assertEquals(stable, manager.awaitState { it.available != null }.available)
+            assertEquals(stable, manager.awaitState { it.available != null }.available?.release)
         }
 
     @Test
     fun `the manual check cancels a check that runs`() =
         runUpdateTest {
             http.publishOnGitHub(stable)
-            http.hold("$GITHUB_API/releases/latest")
+            http.hold("$GITHUB_API/releases?per_page=30")
             val manager = manager()
             val automatic = manager.checkIfDue()
             advanceUntilIdle()
@@ -204,7 +206,7 @@ class UpdateManagerTest {
     fun `a channel change cancels a check that runs`() =
         runUpdateTest {
             http.publishOnGitHub(stable, nightly)
-            http.hold("$GITHUB_API/releases/latest")
+            val gate = http.hold("$GITHUB_API/releases?per_page=30")
             val manager = manager()
             val automatic = manager.checkIfDue()
             advanceUntilIdle()
@@ -213,7 +215,8 @@ class UpdateManagerTest {
             advanceUntilIdle()
 
             assertTrue(automatic.isCancelled)
-            assertEquals(nightly, manager.awaitState { it.available != null }.available)
+            gate.complete(Unit)
+            assertEquals(nightly, manager.awaitState { it.available != null }.available?.release)
         }
 
     @Test
@@ -268,7 +271,7 @@ class UpdateManagerTest {
     @Test
     fun `the manual check shows check failed for a response that it cannot read`() =
         runUpdateTest {
-            http.text("$GITHUB_API/releases/latest", "<html>", GITHUB_JSON)
+            http.text("$GITHUB_API/releases?per_page=30", "<html>", GITHUB_JSON)
             val manager = manager()
 
             manager.checkNow().join()
@@ -291,7 +294,7 @@ class UpdateManagerTest {
             http.publishOnGitHub(stable, newer)
             manager.checkNow().join()
 
-            val shown = manager.awaitState { it.available == newer }
+            val shown = manager.awaitState { it.available?.release == newer }
             assertTrue(shown.showBanner)
             assertFalse(shown.showSettingsDot)
         }
@@ -334,7 +337,7 @@ class UpdateManagerTest {
 
             val state = manager.awaitState { it.available != null }
             assertEquals(UpdateChannel.NIGHTLY, state.channel)
-            assertEquals(nightly, state.available)
+            assertEquals(nightly, state.available?.release)
         }
 
     @Test
@@ -369,7 +372,7 @@ class UpdateManagerTest {
             manager.checkNow().join()
 
             val offered = manager.awaitState { it.available != null }
-            assertEquals(nextStable, offered.available)
+            assertEquals(nextStable, offered.available?.release)
             assertFalse(offered.waitingForStable)
         }
 
@@ -390,7 +393,62 @@ class UpdateManagerTest {
         runUpdateTest {
             offering(stable)
 
-            assertEquals(stable, manager().awaitState { it.available != null }.available)
+            assertEquals(stable, manager().awaitState { it.available != null }.available?.release)
+        }
+
+    @Test
+    fun `notes from multiple skipped releases survive a restart`() =
+        runUpdateTest {
+            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "## What's changed\n\n- a")
+            val v05 = release(26111500, versionName = "0.5.0").copy(notes = "## What's changed\n\n- b")
+            val v06 = release(26112800, versionName = "0.6.0").copy(notes = "## What's changed\n\n- c")
+            offering(v06, v04, v05, v06)
+
+            val restored = manager().awaitState { it.available != null }.available
+
+            assertEquals(v06, restored?.release)
+            assertEquals(
+                listOf(
+                    VersionNotes(v06.versionCode, "0.6.0", "## What's changed\n\n- c"),
+                    VersionNotes(v05.versionCode, "0.5.0", "## What's changed\n\n- b"),
+                    VersionNotes(v04.versionCode, "0.4.0", "## What's changed\n\n- a"),
+                ),
+                restored?.notes,
+            )
+        }
+
+    @Test
+    fun `cached notes drop versions already installed after an intermediate upgrade`() =
+        runUpdateTest {
+            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "- a")
+            val v05 = release(26111500, versionName = "0.5.0").copy(notes = "- b")
+            val v06 = release(26112800, versionName = "0.6.0").copy(notes = "- c")
+            offering(v06, v04, v05, v06)
+
+            val upgraded = manager(installed = InstalledVersion(v05.versionCode, v05.versionName))
+            val restored = upgraded.awaitState { it.available != null }.available
+
+            assertEquals(v06, restored?.release)
+            assertEquals(listOf(VersionNotes(v06.versionCode, "0.6.0", "- c")), restored?.notes)
+        }
+
+    @Test
+    fun `a cached release from an earlier app version still decodes`() =
+        runUpdateTest {
+            val legacyRelease = stable.copy(notes = "## What's changed\n\n- legacy")
+            val legacyJson = Json.encodeToString(AppRelease.serializer(), legacyRelease)
+            prefs.setUpdateCheckResult(1_800_000_000_000L, legacyJson)
+            prefs.setDismissedUpdateVersionCode(1)
+
+            val restored = manager().awaitState { it.dismissedVersionCode == 1L }.available
+
+            assertEquals(
+                AvailableUpdate(
+                    release = legacyRelease,
+                    notes = listOf(VersionNotes(legacyRelease.versionCode, legacyRelease.versionName, "## What's changed\n\n- legacy")),
+                ),
+                restored,
+            )
         }
 
     @Test
@@ -403,6 +461,18 @@ class UpdateManagerTest {
             val updated = manager(installed = InstalledVersion(stable.versionCode, stable.versionName))
 
             assertNull(updated.awaitState { it.dismissedVersionCode == stable.versionCode }.available)
+        }
+
+    @Test
+    fun `the last result disappears after a restart when a newer release is installed`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            manager.dismissBanner()
+            manager.awaitState { it.dismissedVersionCode == stable.versionCode }
+
+            val newer = manager(installed = InstalledVersion(stable.versionCode + 1, "0.5.0"))
+
+            assertNull(newer.awaitState { it.dismissedVersionCode == stable.versionCode }.available)
         }
 
     @Test
@@ -469,6 +539,7 @@ class UpdateManagerTest {
     @Test
     fun `an update without a release does nothing`() =
         runUpdateTest {
+            http.listReleases()
             installer.canInstall = false
             val manager = manager()
             manager.checkNow().join()

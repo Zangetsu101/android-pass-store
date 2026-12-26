@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -59,8 +60,7 @@ sealed interface DownloadStatus {
 data class UpdateState(
     val installed: InstalledVersion,
     val channel: UpdateChannel = UpdateChannel.STABLE,
-    /** The release that can replace the installed build, or null. */
-    val available: AppRelease? = null,
+    val available: AvailableUpdate? = null,
     val dismissedVersionCode: Long = 0,
     val check: CheckStatus = CheckStatus.Idle,
     val download: DownloadStatus = DownloadStatus.Idle,
@@ -69,7 +69,7 @@ data class UpdateState(
 ) {
     /** The entry browser shows the banner for a new release and for every download state. */
     val showBanner: Boolean
-        get() = download != DownloadStatus.Idle || (available != null && available.versionCode > dismissedVersionCode)
+        get() = download != DownloadStatus.Idle || (available != null && available.release.versionCode > dismissedVersionCode)
 
     /** The user dismissed the banner for [available], so the settings icon shows a dot. */
     val showSettingsDot: Boolean get() = available != null && !showBanner
@@ -115,7 +115,7 @@ class UpdateManager
                 UpdateState(
                     installed = installed,
                     channel = channel,
-                    available = decode(knownJson)?.takeIf { channel.accepts(it) && it.versionCode > installed.versionCode },
+                    available = decode(knownJson)?.forInstalled(channel, installed.versionCode),
                     dismissedVersionCode = dismissed,
                     check = session.check,
                     download = session.download,
@@ -158,12 +158,15 @@ class UpdateManager
 
         /** Hides the banner for the current release. A higher versionCode shows it again. */
         fun dismissBanner() {
-            val versionCode = state.value.available?.versionCode ?: return
+            val versionCode =
+                state.value.available
+                    ?.release
+                    ?.versionCode ?: return
             scope.launch { preferences.setDismissedUpdateVersionCode(versionCode) }
         }
 
         fun startUpdate() {
-            val release = state.value.available ?: return
+            val release = state.value.available?.release ?: return
             if (downloadJob?.isActive == true) return
             if (!installer.canRequestInstalls()) {
                 session.update { it.copy(askInstallPermission = true) }
@@ -215,7 +218,7 @@ class UpdateManager
                     session.update { it.copy(check = status) }
                     return
                 }
-            preferences.setUpdateCheckResult(clock.millis(), update?.let { json.encodeToString(AppRelease.serializer(), it) })
+            preferences.setUpdateCheckResult(clock.millis(), update?.let { json.encodeToString(AvailableUpdate.serializer(), it) })
             session.update { it.copy(check = if (update == null) CheckStatus.UpToDate else CheckStatus.Idle) }
         }
 
@@ -260,15 +263,24 @@ class UpdateManager
             session.update { it.copy(download = DownloadStatus.Failed(message)) }
         }
 
-        private fun decode(releaseJson: String?): AppRelease? =
-            releaseJson?.let {
-                try {
-                    json.decodeFromString(AppRelease.serializer(), it)
-                } catch (_: SerializationException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
+        private fun decode(releaseJson: String?): AvailableUpdate? {
+            if (releaseJson == null) return null
+            return decodeAs(AvailableUpdate.serializer(), releaseJson)
+                ?: decodeAs(AppRelease.serializer(), releaseJson)?.let { release ->
+                    AvailableUpdate(release = release, notes = listOf(release.toVersionNotes()))
                 }
+        }
+
+        private fun <T> decodeAs(
+            serializer: KSerializer<T>,
+            raw: String,
+        ): T? =
+            try {
+                json.decodeFromString(serializer, raw)
+            } catch (_: SerializationException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
             }
 
         private data class Session(
