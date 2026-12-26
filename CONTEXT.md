@@ -55,7 +55,7 @@ _Avoid_: background check, throttle
 
 **OTP-only Entry**: A pass entry with an **OTP Line** and no first-line password. It may also contain notes.
 
-**OTP Line**: A line starting with `otpauth://` after leading spaces and tabs are removed. The first OTP Line wins; every OTP Line is excluded from passwords and notes, including invalid and unsupported lines. The entry editor keeps OTP Lines as they are. Only an **OTP Link** can add an OTP Line or replace the first one, as `pass otp append` does. HOTP and OTP on External Credential Surfaces are deferred.
+**OTP Line**: A line starting with `otpauth://` after leading spaces and tabs are removed. The first OTP Line wins; every OTP Line is excluded from passwords and notes, including invalid and unsupported lines. The entry editor keeps OTP Lines as they are. Only an **OTP Link** can add an OTP Line or replace the first one, as `pass otp append` does. HOTP and OTP in Credential Manager are deferred.
 
 **OTP Link**: An `otpauth://` link that another app opens with pass, for example from a QR code in the camera app. The add otp screen saves its OTP Line to an existing entry or to a new OTP-only Entry. The link label gives the issuer and the account, which the otp card shows above the code.
 
@@ -98,7 +98,7 @@ finance/cards/my-card.gpg             → domain=null         username=my-card
 
 The `domain` field is expected to be a DNS domain name for login entries. Non-DNS parent directories (e.g. `personal/`, `work/`) must not be the immediate parent of a login entry or they will be treated as the domain.
 
-Package name matching uses only a `domain` that has a dot. For example, `github.com/alice.gpg` matches the app `com.github.android`, but `github/alice.gpg` matches no app. The add otp screen depends on this rule. Its default path for a new **OTP-only Entry** is `otp/<issuer>/<account>`. It changes the dots in the issuer to `-`, so autofill does not offer the entry. An OTP-only Entry that the user saves under a DNS folder, such as `github.com/`, still matches.
+Package name matching uses only a `domain` that has a dot. For example, `github.com/alice.gpg` matches the app `com.github.android`, but `github/alice.gpg` matches no app. The add otp screen depends on this rule. Its default path for a new **OTP-only Entry** is `otp/<issuer>/<account>`. It changes the dots in the issuer to `-`, so login autofill does not offer the entry; OTP autofill still matches entries under `otp/` by issuer folder. An OTP-only Entry that the user saves under a DNS folder, such as `github.com/`, still matches.
 
 ## Git Sync
 
@@ -171,6 +171,7 @@ The record on the device of the entry that the user filled last on each **Fill T
 Relationships:
 
 - For a login form, the last login filled on that Fill Target is suggested first if it still exists in the index, even if domain or package matching misses it.
+- For an OTP form, the last OTP entry filled on that Fill Target is suggested first, followed by the last login filled on that Fill Target, then domain, package, and `otp/` folder matches.
 - For a card form, **Autofill History** only sorts the suggestions.
 - Every fill still requires biometric confirmation.
 

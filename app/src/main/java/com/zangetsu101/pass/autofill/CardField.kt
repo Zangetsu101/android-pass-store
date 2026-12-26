@@ -42,7 +42,7 @@ private val HINTS: Map<String, CardField> =
     ).mapKeys { it.key.lowercase() }
 
 // Most reliable first: the computed type merges the server and heuristic predictions.
-private val CHROME_TYPE_ATTRIBUTES = listOf("computed-autofill-hints", "crowdsourcing-autofill-hints", "ua-autofill-hints")
+internal val CHROME_TYPE_ATTRIBUTES = listOf("computed-autofill-hints", "crowdsourcing-autofill-hints", "ua-autofill-hints")
 
 private val CHROME_TYPES: Map<String, CardField> =
     mapOf(

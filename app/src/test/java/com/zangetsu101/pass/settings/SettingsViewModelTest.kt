@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.zangetsu101.pass.autofill.AutofillHistory
+import com.zangetsu101.pass.autofill.FillTarget
 import com.zangetsu101.pass.gitsync.RepositoryLocation
 import com.zangetsu101.pass.gitsync.SyncError
 import com.zangetsu101.pass.gitsync.SyncStatus
@@ -302,22 +303,22 @@ class SettingsViewModelTest {
     @Test
     fun `clearAllData clears the autofill history`() =
         screenTest { screen ->
-            screen.autofillHistory.record("shop.example.com", lastUsedCard)
-            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank("shop.example.com", cards))
+            screen.autofillHistory.record(FillTarget.Web("shop.example.com"), lastUsedCard)
+            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank(FillTarget.Web("shop.example.com"), cards))
             val vm = screen.open()
             advanceUntilIdle()
 
             vm.clearAllData {}
             advanceUntilIdle()
 
-            assertEquals(cards, screen.autofillHistory.rank("shop.example.com", cards))
+            assertEquals(cards, screen.autofillHistory.rank(FillTarget.Web("shop.example.com"), cards))
         }
 
     @Test
     fun `clearAllData deletes nothing and stays on settings when the preferences cannot be cleared`() =
         screenTest(SessionState.Active, preferencesStore = FailingWriteStore()) { screen ->
             screen.storeData(withPreferences = false)
-            screen.autofillHistory.record("shop.example.com", lastUsedCard)
+            screen.autofillHistory.record(FillTarget.Web("shop.example.com"), lastUsedCard)
             val vm = screen.open()
             advanceUntilIdle()
 
@@ -333,7 +334,7 @@ class SettingsViewModelTest {
             assertTrue(screen.sshKeyStore.exists())
             assertTrue(File(screen.filesDir, "repo/github.com/alice.gpg").isFile)
             assertEquals(SessionState.Active, screen.session.sessionState.value)
-            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank("shop.example.com", cards))
+            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank(FillTarget.Web("shop.example.com"), cards))
         }
 
     @Test
@@ -355,7 +356,7 @@ class SettingsViewModelTest {
     fun `clearAllData deletes the rest and opens onboarding when a key store cannot delete its key`() =
         screenTest(SessionState.Active, brokenKeyStores = listOf(UndeletableKeyStore())) { screen ->
             screen.storeData()
-            screen.autofillHistory.record("shop.example.com", lastUsedCard)
+            screen.autofillHistory.record(FillTarget.Web("shop.example.com"), lastUsedCard)
             val vm = screen.open()
             advanceUntilIdle()
 
@@ -372,7 +373,7 @@ class SettingsViewModelTest {
             assertFalse(File(screen.filesDir, "repo").exists())
             assertEquals("", screen.preferences.remoteUrl.first())
             assertEquals(SessionState.Inactive(EndReason.MANUAL), screen.session.sessionState.value)
-            assertEquals(cards, screen.autofillHistory.rank("shop.example.com", cards))
+            assertEquals(cards, screen.autofillHistory.rank(FillTarget.Web("shop.example.com"), cards))
         }
 
     @Test
@@ -418,8 +419,8 @@ class SettingsViewModelTest {
     @Test
     fun `clearAutofillHistory clears the autofill history and reports success`() =
         screenTest { screen ->
-            screen.autofillHistory.record("shop.example.com", lastUsedCard)
-            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank("shop.example.com", cards))
+            screen.autofillHistory.record(FillTarget.Web("shop.example.com"), lastUsedCard)
+            assertEquals(listOf(lastUsedCard, card), screen.autofillHistory.rank(FillTarget.Web("shop.example.com"), cards))
             val vm = screen.open()
 
             var cleared: Boolean? = null
@@ -427,7 +428,7 @@ class SettingsViewModelTest {
             advanceUntilIdle()
 
             assertEquals(true, cleared)
-            assertEquals(cards, screen.autofillHistory.rank("shop.example.com", cards))
+            assertEquals(cards, screen.autofillHistory.rank(FillTarget.Web("shop.example.com"), cards))
         }
 
     @Test
