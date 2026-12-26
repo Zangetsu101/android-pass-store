@@ -60,7 +60,6 @@ sealed interface DownloadStatus {
 data class UpdateState(
     val installed: InstalledVersion,
     val channel: UpdateChannel = UpdateChannel.STABLE,
-    /** The release that can replace the installed build and its release notes, or null. */
     val available: AvailableUpdate? = null,
     val dismissedVersionCode: Long = 0,
     val check: CheckStatus = CheckStatus.Idle,
@@ -116,7 +115,7 @@ class UpdateManager
                 UpdateState(
                     installed = installed,
                     channel = channel,
-                    available = decode(knownJson)?.takeIf { channel.accepts(it.release) && it.release.versionCode > installed.versionCode },
+                    available = decode(knownJson)?.forInstalled(channel, installed.versionCode),
                     dismissedVersionCode = dismissed,
                     check = session.check,
                     download = session.download,
@@ -268,10 +267,7 @@ class UpdateManager
             if (releaseJson == null) return null
             return decodeAs(AvailableUpdate.serializer(), releaseJson)
                 ?: decodeAs(AppRelease.serializer(), releaseJson)?.let { release ->
-                    AvailableUpdate(
-                        release = release,
-                        notes = listOf(VersionNotes(release.versionName, stripWhatsChangedHeading(release.notes))),
-                    )
+                    AvailableUpdate(release = release, notes = listOf(release.toVersionNotes()))
                 }
         }
 

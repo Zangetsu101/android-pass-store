@@ -230,6 +230,17 @@ class GitHubReleaseSourceTest {
         }
 
     @Test
+    fun `nightly fallback skips older prereleases to append the newest stable release`() =
+        runTest {
+            http.listReleases(
+                ciRelease("v0.4.0", 26112800, novemberDay = 1),
+                *(2..7).map { day -> ciRelease("nightly-$day", day.toLong(), novemberDay = day, prerelease = true) }.toTypedArray(),
+            )
+
+            assertEquals(listOf(7L, 6L, 5L, 4L, 3L, 26112800L), nightlyVersionCodes())
+        }
+
+    @Test
     fun `nightly fallback skips unusable stable releases to find an older usable stable release`() =
         runTest {
             http.listReleases(

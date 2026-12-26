@@ -409,12 +409,27 @@ class UpdateManagerTest {
             assertEquals(v06, restored?.release)
             assertEquals(
                 listOf(
-                    VersionNotes("0.6.0", "- c"),
-                    VersionNotes("0.5.0", "- b"),
-                    VersionNotes("0.4.0", "- a"),
+                    VersionNotes(v06.versionCode, "0.6.0", "## What's changed\n\n- c"),
+                    VersionNotes(v05.versionCode, "0.5.0", "## What's changed\n\n- b"),
+                    VersionNotes(v04.versionCode, "0.4.0", "## What's changed\n\n- a"),
                 ),
                 restored?.notes,
             )
+        }
+
+    @Test
+    fun `cached notes drop versions already installed after an intermediate upgrade`() =
+        runUpdateTest {
+            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "- a")
+            val v05 = release(26111500, versionName = "0.5.0").copy(notes = "- b")
+            val v06 = release(26112800, versionName = "0.6.0").copy(notes = "- c")
+            offering(v06, v04, v05, v06)
+
+            val upgraded = manager(installed = InstalledVersion(v05.versionCode, v05.versionName))
+            val restored = upgraded.awaitState { it.available != null }.available
+
+            assertEquals(v06, restored?.release)
+            assertEquals(listOf(VersionNotes(v06.versionCode, "0.6.0", "- c")), restored?.notes)
         }
 
     @Test
@@ -430,7 +445,7 @@ class UpdateManagerTest {
             assertEquals(
                 AvailableUpdate(
                     release = legacyRelease,
-                    notes = listOf(VersionNotes(legacyRelease.versionName, "- legacy")),
+                    notes = listOf(VersionNotes(legacyRelease.versionCode, legacyRelease.versionName, "## What's changed\n\n- legacy")),
                 ),
                 restored,
             )

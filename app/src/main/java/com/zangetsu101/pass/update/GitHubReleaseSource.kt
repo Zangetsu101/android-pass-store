@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.zangetsu101.pass.update
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -52,10 +55,12 @@ class GitHubReleaseSource
         ): Pair<List<AppRelease>, Int> {
             val resolved = mutableListOf<AppRelease>()
             var visited = 0
-            for (candidate in candidates) {
-                if (resolved.size >= limit) break
-                visited++
-                resolve(candidate)?.let { resolved += it }
+            while (resolved.size < limit && visited < candidates.size) {
+                val end = minOf(visited + (limit - resolved.size), candidates.size)
+                val batch = candidates.subList(visited, end)
+                visited = end
+                val batchResolved = coroutineScope { batch.map { async { resolve(it) } }.awaitAll() }
+                resolved += batchResolved.filterNotNull()
             }
             return resolved to visited
         }

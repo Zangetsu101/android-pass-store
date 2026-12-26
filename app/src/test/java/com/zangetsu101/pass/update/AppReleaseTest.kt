@@ -24,8 +24,8 @@ class AppReleaseTest {
                 release = stable,
                 notes =
                     listOf(
-                        VersionNotes(stable.versionName, stable.notes),
-                        VersionNotes(olderStable.versionName, olderStable.notes),
+                        VersionNotes(stable.versionCode, stable.versionName, stable.notes),
+                        VersionNotes(olderStable.versionCode, olderStable.versionName, olderStable.notes),
                     ),
             ),
             update,
@@ -39,8 +39,8 @@ class AppReleaseTest {
                 release = nightly,
                 notes =
                     listOf(
-                        VersionNotes(nightly.versionName, nightly.notes),
-                        VersionNotes(stable.versionName, stable.notes),
+                        VersionNotes(nightly.versionCode, nightly.versionName, nightly.notes),
+                        VersionNotes(stable.versionCode, stable.versionName, stable.notes),
                     ),
             ),
             selectUpdate(listOf(stable, nightly), UpdateChannel.NIGHTLY, installedVersionCode = 4),
@@ -52,8 +52,8 @@ class AppReleaseTest {
                 release = newerStable,
                 notes =
                     listOf(
-                        VersionNotes(newerStable.versionName, newerStable.notes),
-                        VersionNotes(nightly.versionName, nightly.notes),
+                        VersionNotes(newerStable.versionCode, newerStable.versionName, newerStable.notes),
+                        VersionNotes(nightly.versionCode, nightly.versionName, nightly.notes),
                     ),
             ),
             selectUpdate(listOf(newerStable, nightly), UpdateChannel.NIGHTLY, installedVersionCode = 4),
@@ -64,7 +64,7 @@ class AppReleaseTest {
     fun `selectUpdate caps included release notes at five newest versions`() {
         val releases =
             (1L..7L).map { code ->
-                release(code, versionName = "0.$code.0").copy(notes = "## What's changed\n\n- change $code")
+                release(code, versionName = "0.$code.0").copy(notes = "- change $code")
             }
 
         val update = selectUpdate(releases, UpdateChannel.STABLE, installedVersionCode = 0)
@@ -72,50 +72,28 @@ class AppReleaseTest {
         assertEquals(releases.last(), update?.release)
         assertEquals(
             listOf(
-                VersionNotes("0.7.0", "- change 7"),
-                VersionNotes("0.6.0", "- change 6"),
-                VersionNotes("0.5.0", "- change 5"),
-                VersionNotes("0.4.0", "- change 4"),
-                VersionNotes("0.3.0", "- change 3"),
+                VersionNotes(7L, "0.7.0", "- change 7"),
+                VersionNotes(6L, "0.6.0", "- change 6"),
+                VersionNotes(5L, "0.5.0", "- change 5"),
+                VersionNotes(4L, "0.4.0", "- change 4"),
+                VersionNotes(3L, "0.3.0", "- change 3"),
             ),
             update?.notes,
         )
     }
 
     @Test
-    fun `selectUpdate strips leading What's changed heading`() {
-        val r1 = release(10, versionName = "0.4.0").copy(notes = "## What's changed\n\n- a")
-        val r2 = release(20, versionName = "0.5.0").copy(notes = "## What’s Changed\n- b")
-        val r3 = release(30, versionName = "0.6.0").copy(notes = "## What's changed")
-
-        val update = selectUpdate(listOf(r1, r2, r3), UpdateChannel.STABLE, installedVersionCode = 1)
-
-        assertEquals(
-            listOf(
-                VersionNotes("0.6.0", ""),
-                VersionNotes("0.5.0", "- b"),
-                VersionNotes("0.4.0", "- a"),
-            ),
-            update?.notes,
-        )
+    fun `stripWhatsChangedHeading removes a leading What's changed heading`() {
+        assertEquals("- a", stripWhatsChangedHeading("## What's changed\n\n- a"))
+        assertEquals("- b", stripWhatsChangedHeading("  \n## What’s Changed\n- b"))
+        assertEquals("", stripWhatsChangedHeading("## What's changed"))
     }
 
     @Test
-    fun `selectUpdate keeps custom and mid-body headings intact`() {
-        val r1 = release(10, versionName = "0.4.0").copy(notes = "## Highlights\n\n- a")
-        val r2 = release(20, versionName = "0.5.0").copy(notes = "## What's changed in 0.5\n\n- b")
-        val r3 = release(30, versionName = "0.6.0").copy(notes = "Summary.\n\n## What's changed\n- c")
-
-        val update = selectUpdate(listOf(r1, r2, r3), UpdateChannel.STABLE, installedVersionCode = 1)
-
-        assertEquals(
-            listOf(
-                VersionNotes("0.6.0", "Summary.\n\n## What's changed\n- c"),
-                VersionNotes("0.5.0", "## What's changed in 0.5\n\n- b"),
-                VersionNotes("0.4.0", "## Highlights\n\n- a"),
-            ),
-            update?.notes,
-        )
+    fun `stripWhatsChangedHeading keeps custom and mid-body headings intact`() {
+        assertEquals("## Highlights\n\n- a", stripWhatsChangedHeading("## Highlights\n\n- a"))
+        assertEquals("## What's changed in 0.5\n\n- b", stripWhatsChangedHeading("## What's changed in 0.5\n\n- b"))
+        assertEquals("Summary.\n\n## What's changed\n- c", stripWhatsChangedHeading("Summary.\n\n## What's changed\n- c"))
     }
 
     @Test
@@ -132,7 +110,7 @@ class AppReleaseTest {
 
         val nextStable = release(26113000)
         assertEquals(
-            AvailableUpdate(nextStable, listOf(VersionNotes(nextStable.versionName, nextStable.notes))),
+            AvailableUpdate(nextStable, listOf(VersionNotes(nextStable.versionCode, nextStable.versionName, nextStable.notes))),
             selectUpdate(listOf(stable, nextStable), UpdateChannel.STABLE, installedNightly),
         )
     }

@@ -16,22 +16,30 @@ data class AppRelease(
     val sha256Url: String,
 )
 
-/** The release notes of one version included in an update. */
 @Serializable
 data class VersionNotes(
+    val versionCode: Long,
     val versionName: String,
     val notes: String,
 )
 
-/** The release to install and the notes of up to [MAX_RELEASE_NOTES] newer versions, newest first. */
 @Serializable
 data class AvailableUpdate(
     val release: AppRelease,
     val notes: List<VersionNotes>,
-)
+) {
+    fun forInstalled(
+        channel: UpdateChannel,
+        installedVersionCode: Long,
+    ): AvailableUpdate? {
+        if (!channel.accepts(release) || release.versionCode <= installedVersionCode) return null
+        return copy(notes = notes.filter { it.versionCode > installedVersionCode })
+    }
+}
 
-/** Hard cap on how many versions' release notes are combined when upgrading across multiple releases. */
 const val MAX_RELEASE_NOTES = 5
+
+internal fun AppRelease.toVersionNotes(): VersionNotes = VersionNotes(versionCode, versionName, notes)
 
 /** The build that runs on this device. */
 data class InstalledVersion(
@@ -47,10 +55,8 @@ data class InstalledVersion(
 }
 
 /**
- * Returns the update to offer, or null when no release on [channel] has a higher
- * versionCode than [installedVersionCode]. Android refuses to install a lower
- * versionCode in place, so a nightly build on the stable channel waits for the next
- * stable release.
+ * Android refuses to install a lower versionCode in place, so a nightly build on the
+ * stable channel waits for the next stable release.
  */
 fun selectUpdate(
     releases: List<AppRelease>,
@@ -62,10 +68,7 @@ fun selectUpdate(
             .filter { channel.accepts(it) && it.versionCode > installedVersionCode }
             .sortedByDescending { it.versionCode }
     val target = newer.firstOrNull() ?: return null
-    val notes =
-        newer
-            .take(MAX_RELEASE_NOTES)
-            .map { VersionNotes(it.versionName, stripWhatsChangedHeading(it.notes)) }
+    val notes = newer.take(MAX_RELEASE_NOTES).map { it.toVersionNotes() }
     return AvailableUpdate(release = target, notes = notes)
 }
 

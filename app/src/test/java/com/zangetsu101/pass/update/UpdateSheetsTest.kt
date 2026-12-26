@@ -4,6 +4,7 @@ package com.zangetsu101.pass.update
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -16,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -52,16 +54,20 @@ class UpdateSheetsTest {
             openNotesSheet(http)
 
             onNodeWithText("v0.6.0 · release notes").assertIsDisplayed()
-            onNodeWithText("v0.6.0").assertIsDisplayed()
-            onNodeWithText("- fix in 0.6").assertIsDisplayed()
-            onNodeWithText("v0.5.0").assertIsDisplayed()
-            onNodeWithText("- fix in 0.5").assertIsDisplayed()
-            onNodeWithText("v0.4.0").assertIsDisplayed()
-            onNodeWithText("- fix in 0.4").assertIsDisplayed()
+            val orderedLabels = listOf("v0.6.0", "- fix in 0.6", "v0.5.0", "- fix in 0.5", "v0.4.0", "- fix in 0.4")
+            val tops =
+                orderedLabels.map { label ->
+                    val node = onNodeWithText(label)
+                    node.assertIsDisplayed()
+                    node.getUnclippedBoundsInRoot().top
+                }
+            tops.zipWithNext().forEach { (above, below) ->
+                assertTrue("Expected $above < $below for newest-first order", above < below)
+            }
         }
 
     @Test
-    fun `the release notes sheet omits per-version header when only one release is newer`() =
+    fun `the release notes sheet omits per-version header and keeps notes verbatim when only one release is newer`() =
         runComposeUiTest {
             val http = FakeUpdateHttp()
             val v04 = release(26110100, versionName = "0.4.0").copy(notes = "## What's changed\n\n- only fix")
@@ -70,7 +76,7 @@ class UpdateSheetsTest {
             openNotesSheet(http)
 
             onNodeWithText("v0.4.0 · release notes").assertIsDisplayed()
-            onNodeWithText("- only fix").assertIsDisplayed()
+            onNodeWithText("## What's changed\n\n- only fix").assertIsDisplayed()
             onNodeWithText("v0.4.0").assertDoesNotExist()
         }
 
@@ -98,7 +104,7 @@ class UpdateSheetsTest {
     fun `the release notes sheet shows fallback text when a single release has blank notes`() =
         runComposeUiTest {
             val http = FakeUpdateHttp()
-            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "## What's changed")
+            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "")
             http.publishOnGitHub(v04)
 
             openNotesSheet(http)

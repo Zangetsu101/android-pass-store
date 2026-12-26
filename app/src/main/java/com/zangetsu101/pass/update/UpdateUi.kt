@@ -253,28 +253,22 @@ private fun ReleaseNotesContent(
                     .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (update.notes.size <= 1) {
-                Text(
-                    update.notes
-                        .firstOrNull()
-                        ?.notes
-                        .orEmpty()
-                        .ifBlank { "no release notes" },
-                    style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
-                )
-            } else {
-                update.notes.forEachIndexed { index, entry ->
-                    if (index > 0) HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val entries = update.notes.ifEmpty { listOf(VersionNotes(release.versionCode, release.versionName, "")) }
+            val showHeaders = entries.size > 1
+            entries.forEachIndexed { index, entry ->
+                if (index > 0) HorizontalDivider(color = PassColorsDark.Border, thickness = 1.dp)
+                val body = if (showHeaders) stripWhatsChangedHeading(entry.notes) else entry.notes
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (showHeaders) {
                         Text(
                             "v${entry.versionName}",
                             style = PassType.Caption.copy(color = tone, fontWeight = FontWeight.Bold),
                         )
-                        Text(
-                            entry.notes.ifBlank { "no release notes" },
-                            style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
-                        )
                     }
+                    Text(
+                        body.ifBlank { "no release notes" },
+                        style = PassType.Caption.copy(color = PassColorsDark.TextPrimary),
+                    )
                 }
             }
         }
@@ -350,7 +344,7 @@ private fun PreviewCard(state: UpdateState) {
 private val previewUpdate =
     AvailableUpdate(
         release = previewRelease,
-        notes = listOf(VersionNotes(previewRelease.versionName, previewRelease.notes)),
+        notes = listOf(previewRelease.toVersionNotes()),
     )
 
 @Preview(name = "update · stable")
@@ -367,7 +361,7 @@ private fun NightlyUpdatePreview() {
         UpdateState(
             InstalledVersion(4, "0.3.0"),
             channel = UpdateChannel.NIGHTLY,
-            available = AvailableUpdate(nightlyRelease, listOf(VersionNotes(nightlyRelease.versionName, nightlyRelease.notes))),
+            available = AvailableUpdate(nightlyRelease, listOf(nightlyRelease.toVersionNotes())),
         ),
     )
 }
