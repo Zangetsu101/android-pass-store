@@ -464,6 +464,18 @@ class UpdateManagerTest {
         }
 
     @Test
+    fun `the last result disappears after a restart when a newer release is installed`() =
+        runUpdateTest {
+            val manager = offering(stable)
+            manager.dismissBanner()
+            manager.awaitState { it.dismissedVersionCode == stable.versionCode }
+
+            val newer = manager(installed = InstalledVersion(stable.versionCode + 1, "0.5.0"))
+
+            assertNull(newer.awaitState { it.dismissedVersionCode == stable.versionCode }.available)
+        }
+
+    @Test
     fun `a stored release that the app cannot read offers nothing`() =
         runUpdateTest {
             prefs.setUpdateCheckResult(1_800_000_000_000L, "{\"versionCode\":")

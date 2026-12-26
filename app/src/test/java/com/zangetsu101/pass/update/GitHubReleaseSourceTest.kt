@@ -87,15 +87,16 @@ class GitHubReleaseSourceTest {
     fun `stable skips unusable releases without losing slots`() =
         runTest {
             http.listReleases(
-                ciRelease("v0.6.0", 6, novemberDay = 6),
-                ciRelease("v0.5.0", 5, novemberDay = 5, withMeta = false),
+                ciRelease("v0.7.0", 7, novemberDay = 7),
+                ciRelease("v0.6.0", 6, novemberDay = 6, withMeta = false),
+                ciRelease("v0.5.0", 5, novemberDay = 5),
                 ciRelease("v0.4.0", 4, novemberDay = 4),
                 ciRelease("v0.3.0", 3, novemberDay = 3),
                 ciRelease("v0.2.0", 2, novemberDay = 2),
                 ciRelease("v0.1.0", 1, novemberDay = 1),
             )
 
-            assertEquals(listOf(6L, 4L, 3L, 2L, 1L), stableVersionCodes())
+            assertEquals(listOf(7L, 5L, 4L, 3L, 2L), stableVersionCodes())
         }
 
     @Test

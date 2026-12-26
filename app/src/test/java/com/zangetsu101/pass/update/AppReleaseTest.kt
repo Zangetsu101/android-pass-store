@@ -83,20 +83,6 @@ class AppReleaseTest {
     }
 
     @Test
-    fun `stripWhatsChangedHeading removes a leading What's changed heading`() {
-        assertEquals("- a", stripWhatsChangedHeading("## What's changed\n\n- a"))
-        assertEquals("- b", stripWhatsChangedHeading("  \n## What’s Changed\n- b"))
-        assertEquals("", stripWhatsChangedHeading("## What's changed"))
-    }
-
-    @Test
-    fun `stripWhatsChangedHeading keeps custom and mid-body headings intact`() {
-        assertEquals("## Highlights\n\n- a", stripWhatsChangedHeading("## Highlights\n\n- a"))
-        assertEquals("## What's changed in 0.5\n\n- b", stripWhatsChangedHeading("## What's changed in 0.5\n\n- b"))
-        assertEquals("Summary.\n\n## What's changed\n- c", stripWhatsChangedHeading("Summary.\n\n## What's changed\n- c"))
-    }
-
-    @Test
     fun `no release is offered when none has a higher versionCode`() {
         assertNull(selectUpdate(listOf(stable), UpdateChannel.STABLE, installedVersionCode = stable.versionCode))
         assertNull(selectUpdate(emptyList(), UpdateChannel.NIGHTLY, installedVersionCode = 4))

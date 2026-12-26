@@ -115,6 +115,58 @@ class UpdateSheetsTest {
         }
 
     @Test
+    fun `the release notes sheet strips only leading What's changed headings across multiple releases`() =
+        runComposeUiTest {
+            val http = FakeUpdateHttp()
+            val v04 = release(26110100, versionName = "0.4.0").copy(notes = "## What’s Changed\n- curly heading")
+            val v05 = release(26110200, versionName = "0.5.0").copy(notes = "## Highlights\n\n- custom heading")
+            val v06 = release(26110300, versionName = "0.6.0").copy(notes = "## What's changed in 0.6\n\n- suffixed heading")
+            val v07 = release(26110400, versionName = "0.7.0").copy(notes = "Summary.\n\n## What's changed\n- mid-body heading")
+            http.publishOnGitHub(v04, v05, v06, v07)
+
+            openNotesSheet(http)
+
+            onNodeWithText("Summary.\n\n## What's changed\n- mid-body heading").performScrollTo().assertIsDisplayed()
+            onNodeWithText("## What's changed in 0.6\n\n- suffixed heading").performScrollTo().assertIsDisplayed()
+            onNodeWithText("## Highlights\n\n- custom heading").performScrollTo().assertIsDisplayed()
+            onNodeWithText("- curly heading").performScrollTo().assertIsDisplayed()
+        }
+
+    @Test
+    fun `the release notes sheet shows fallback text when an update carries no note entries`() =
+        runComposeUiTest {
+            val http = FakeUpdateHttp()
+            val v04 = release(26110100, versionName = "0.4.0")
+            val manager =
+                UpdateManager(
+                    releaseSource = GitHubReleaseSource(http),
+                    downloader = ApkDownloader(http, File(tempDir.root, "updates"), Dispatchers.Unconfined),
+                    installer = FakeApkInstaller(),
+                    preferences = preferences,
+                    installed = InstalledVersion(4, "0.3.0"),
+                    clock = FakeClock(1_800_000_000_000L),
+                    scope = scope,
+                )
+
+            setContent {
+                UpdateSheets(
+                    state =
+                        UpdateState(
+                            installed = InstalledVersion(4, "0.3.0"),
+                            available = AvailableUpdate(release = v04, notes = emptyList()),
+                        ),
+                    viewModel = UpdateViewModel(manager),
+                    notesOpen = true,
+                    onCloseNotes = {},
+                )
+            }
+
+            onNodeWithText("v0.4.0 · release notes").assertIsDisplayed()
+            onNodeWithText("no release notes").assertIsDisplayed()
+            onNodeWithText("v0.4.0").assertDoesNotExist()
+        }
+
+    @Test
     fun `the release notes sheet shows fallback text when a release has blank notes`() =
         runComposeUiTest {
             val http = FakeUpdateHttp()

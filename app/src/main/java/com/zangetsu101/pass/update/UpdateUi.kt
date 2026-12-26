@@ -312,6 +312,10 @@ private fun InstallPermissionContent(
 
 internal fun formatSize(bytes: Long): String? = if (bytes <= 0) null else String.format(Locale.ROOT, "%.1f mb", bytes / 1_048_576.0)
 
+private val WHATS_CHANGED_HEADING = Regex("""^##\s+what['’]s changed\s*(\n|$)""", RegexOption.IGNORE_CASE)
+
+private fun stripWhatsChangedHeading(notes: String): String = notes.replaceFirst(WHATS_CHANGED_HEADING, "").trim()
+
 // ── Previews ─────────────────────────────────────────────────────────────────────
 
 private val previewRelease =

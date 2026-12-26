@@ -72,10 +72,6 @@ fun selectUpdate(
     return AvailableUpdate(release = target, notes = notes)
 }
 
-private val WHATS_CHANGED_HEADING = Regex("""^##\s+what['’]s changed\s*(\n|$)""", RegexOption.IGNORE_CASE)
-
-internal fun stripWhatsChangedHeading(notes: String): String = notes.trim().replaceFirst(WHATS_CHANGED_HEADING, "").trim()
-
 /** True when the automatic check on app open should hit the network. */
 fun isCheckDue(
     channel: UpdateChannel,
