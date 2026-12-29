@@ -74,17 +74,17 @@ internal class NewEntryViewModel
                     draft =
                         NewEntryDraft(initialPath, PasswordDraft.generate(random), policy = policy)
                             .updatePath(EntryPath(savedPathInput.value)),
-                    options = entryPathOptions(passStore.index.value, passStore.folders.value),
+                    liveStore = StoreView(entryPathOptions(passStore.index.value, passStore.folders.value)),
                 ),
             )
         val state: StateFlow<NewEntryUiState> = mutableState.asStateFlow()
 
         init {
             combine(passStore.index, passStore.folders, ::entryPathOptions)
-                .onEach { options -> mutableState.update { it.copy(options = options) } }
+                .onEach { options -> mutableState.update { it.copy(liveStore = it.liveStore.copy(options = options)) } }
                 .launchIn(viewModelScope)
             pathChecks(passStore)
-                .onEach { check -> mutableState.update { it.copy(pathCheck = check) } }
+                .onEach { check -> mutableState.update { it.copy(liveStore = it.liveStore.copy(pathCheck = check)) } }
                 .launchIn(viewModelScope)
         }
 
@@ -146,7 +146,7 @@ internal class NewEntryViewModel
         fun save() {
             val current = mutableState.value
             val path = current.path
-            when (val result = current.pathCheck.resultFor(path)) {
+            when (val result = current.liveStore.pathCheck.resultFor(path)) {
                 is InsertPathCheck.Existing -> mutableState.update { it.copy(replacement = EntryReplacement(path, result.digest)) }
                 InsertPathCheck.Available -> insert(path, expectedDigest = null)
                 is InsertPathCheck.Unavailable, null -> Unit
@@ -171,12 +171,12 @@ internal class NewEntryViewModel
             val draft = current.draft
             if (current.saving || current.savedPath != null || !draft.canSave(path, exists = expectedDigest != null)) return
             val plan = draft.plan(path, exists = expectedDigest != null)
-            mutableState.update { it.copy(saving = true, error = null) }
+            mutableState.update { it.copy(save = SaveState.Saving(it.liveStore), error = null) }
             viewModelScope.launch {
                 try {
                     writer.insert(path, expectedDigest, plan.secret, draft.notes, plan.passwordSource)
                     if (draft.type == EntryType.Login && draft.copyAfterSave) copySecret(plan.secret)
-                    mutableState.update { it.copy(draft = it.draft.cleared(), savedPath = path.value) }
+                    mutableState.update { it.copy(draft = it.draft.cleared(), save = SaveState.Saved(current.liveStore, path.value)) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -185,10 +185,8 @@ internal class NewEntryViewModel
                             is EntrySaveError, is SyncError.EditRejected -> failure.message
                             else -> "couldn't save entry"
                         }
-                    mutableState.update { it.copy(error = message) }
+                    mutableState.update { it.copy(error = message, save = SaveState.Idle) }
                     recheckRequests.update { it + 1 }
-                } finally {
-                    mutableState.update { it.copy(saving = false) }
                 }
             }
         }
@@ -197,30 +195,24 @@ internal class NewEntryViewModel
 internal data class NewEntryUiState(
     val pathInput: String,
     val draft: NewEntryDraft,
-    val options: EntryPathOptions = EntryPathOptions(emptyList(), emptySet()),
-    val pathCheck: PathCheck = PathCheck(),
+    val liveStore: StoreView,
     val replacement: EntryReplacement? = null,
-    val saving: Boolean = false,
+    private val save: SaveState = SaveState.Idle,
     val error: String? = null,
-    val savedPath: String? = null,
 ) {
     val path = EntryPath(pathInput)
+    val saving = save is SaveState.Saving
+    val savedPath = (save as? SaveState.Saved)?.path
+    private val shownStore = save.store ?: liveStore
     val allowTypeSwitch get() = draft.policy.allowTypeSwitch
 
-    val pathExists =
-        when (pathCheck.resultFor(path)) {
-            is InsertPathCheck.Existing -> true
-            InsertPathCheck.Available -> false
-            else -> path in options
-        }
+    val pathExists = shownStore.exists(path)
 
-    val pathHint by lazy { options.hint(path) }
+    val pathHint by lazy { shownStore.options.hint(path) }
 
-    val suggestions by lazy { options.suggestions(path).filter { it.folder || draft.policy.suggestExistingEntries } }
+    val suggestions by lazy { shownStore.options.suggestions(path).filter { it.folder || draft.policy.suggestExistingEntries } }
 
-    val pathError =
-        draft.pathError(path, pathExists)?.takeIf { path.value.isNotEmpty() }
-            ?: (pathCheck.lastResult as? InsertPathCheck.Unavailable)?.message
+    val pathError = draft.shownPathError(path, pathExists) ?: shownStore.unavailableMessage
 
     val cardFolderWarning get() = draft.cardFolderWarning(path)
 
@@ -230,16 +222,47 @@ internal data class NewEntryUiState(
 
     val enabled = !saving && savedPath == null
 
-    val canSave =
-        enabled &&
-            (pathCheck.lastResult == InsertPathCheck.Available || pathCheck.lastResult is InsertPathCheck.Existing) &&
-            draft.canSave(path, pathExists)
+    val canSave = enabled && shownStore.allowsSave && draft.canSave(path, pathExists)
 
     val changed get() = draft.changed(pathInput)
 
     val footerError get() = error ?: draft.notesError
 
     override fun toString() = "NewEntryUiState"
+}
+
+internal data class StoreView(
+    val options: EntryPathOptions,
+    val pathCheck: PathCheck = PathCheck(),
+) {
+    val unavailableMessage get() = (pathCheck.lastResult as? InsertPathCheck.Unavailable)?.message
+
+    val allowsSave get() = pathCheck.lastResult == InsertPathCheck.Available || pathCheck.lastResult is InsertPathCheck.Existing
+
+    fun exists(path: EntryPath) =
+        when (pathCheck.resultFor(path)) {
+            is InsertPathCheck.Existing -> true
+            InsertPathCheck.Available -> false
+            else -> path in options
+        }
+}
+
+/** The save changes the store before the form closes, so [store] keeps the view from the start of the save. */
+internal sealed interface SaveState {
+    val store: StoreView?
+
+    data object Idle : SaveState {
+        override val store = null
+    }
+
+    class Saving(
+        override val store: StoreView,
+    ) : SaveState
+
+    class Saved(
+        override val store: StoreView,
+        val path: String,
+    ) : SaveState
 }
 
 /** The last check on disk of an entry path. While a newer check runs, it is [pending]. An invalid path gets no check. */

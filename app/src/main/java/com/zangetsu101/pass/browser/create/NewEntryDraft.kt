@@ -57,9 +57,9 @@ internal data class NewEntryDraft(
         return if (entered && policy.autoSwitchToCardOnFolder) moved.withType(EntryType.Card) else moved
     }
 
-    fun pathError(
+    private fun pathError(
         path: EntryPath,
-        exists: Boolean = false,
+        exists: Boolean,
     ): String? =
         path.error ?: when {
             type == EntryType.Login && path.inCardFolder -> "choose a folder for login entries"
@@ -67,6 +67,14 @@ internal data class NewEntryDraft(
             !policy.allowOverwrite && exists -> "entry already exists"
             else -> null
         }
+
+    fun shownPathError(
+        path: EntryPath,
+        exists: Boolean,
+    ): String? {
+        val untouchedFolder = path.value == initialPath && path.value.endsWith('/')
+        return pathError(path, exists).takeUnless { path.value.isEmpty() || untouchedFolder }
+    }
 
     /** A card outside a Card Folder saves as a login, so the form warns about it. */
     fun cardFolderWarning(path: EntryPath) = type == EntryType.Card && !path.inCardFolder && path.value.isNotEmpty()

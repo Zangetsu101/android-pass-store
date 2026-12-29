@@ -17,8 +17,10 @@ import com.zangetsu101.pass.testing.testPassStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -89,6 +91,13 @@ class NewEntryViewModelTest {
         policy: CreateEntryPolicy = CreateEntryPolicy.Browser,
     ) = NewEntryViewModel(initialPath, savedState, clipboard, store.writer, pathChecks, store.passStore, preferences, policy)
 
+    private data class PathFieldView(
+        val error: String?,
+        val exists: Boolean,
+        val hint: String,
+        val suggestions: List<PathSuggestion>,
+    )
+
     private fun TestScope.finishCheck(path: String) {
         pathChecks.finish(path)
         runCurrent()
@@ -114,6 +123,8 @@ class NewEntryViewModelTest {
         indexFiles(gpgPath(path))
         File(store.root, gpgPath(path)).delete()
     }
+
+    private fun SavedStateHandle.afterProcessDeath() = SavedStateHandle(keys().associateWith { get<Any>(it) })
 
     private fun gpgPath(path: String) = "$path.gpg"
 
@@ -146,12 +157,12 @@ class NewEntryViewModelTest {
     fun `the last result stays while the check of a new path runs`() =
         newEntryTest {
             val vm = checkedViewModel("dev/github.com")
-            assertCheck(vm.state.value.pathCheck, "dev/github.com", "available", pending = false)
+            assertCheck(vm.state.value.liveStore.pathCheck, "dev/github.com", "available", pending = false)
 
             vm.updatePath("dev/gitlab.com")
             runCurrent()
 
-            assertCheck(vm.state.value.pathCheck, "dev/github.com", "available", pending = true)
+            assertCheck(vm.state.value.liveStore.pathCheck, "dev/github.com", "available", pending = true)
         }
 
     @Test
@@ -164,10 +175,10 @@ class NewEntryViewModelTest {
             vm.updatePath("dev/gitlab.com")
             runCurrent()
             finishCheck("dev/github.com")
-            assertCheck(vm.state.value.pathCheck, checkedPath = null, result = null, pending = true)
+            assertCheck(vm.state.value.liveStore.pathCheck, checkedPath = null, result = null, pending = true)
 
             finishCheck("dev/gitlab.com")
-            assertCheck(vm.state.value.pathCheck, "dev/gitlab.com", existing("dev/gitlab.com"), pending = false)
+            assertCheck(vm.state.value.liveStore.pathCheck, "dev/gitlab.com", existing("dev/gitlab.com"), pending = false)
         }
 
     @Test
@@ -237,7 +248,10 @@ class NewEntryViewModelTest {
 
             assertEquals("entry changed on disk · check the path and try again", vm.state.value.error)
             assertEquals("saved elsewhere", store.read(gpgPath(PATH)))
-            assertCheck(vm.state.value.pathCheck, PATH, "available", pending = true)
+            assertCheck(vm.state.value.liveStore.pathCheck, PATH, "available", pending = true)
+
+            finishCheck(PATH)
+            assertTrue(vm.state.value.pathExists)
         }
 
     @Test
@@ -248,7 +262,7 @@ class NewEntryViewModelTest {
             vm.updatePath("email//gmail")
             runCurrent()
 
-            assertCheck(vm.state.value.pathCheck, checkedPath = null, result = null, pending = false)
+            assertCheck(vm.state.value.liveStore.pathCheck, checkedPath = null, result = null, pending = false)
         }
 
     @Test
@@ -261,7 +275,7 @@ class NewEntryViewModelTest {
             vm.updateCardNumber("4111111111111111")
             vm.updateNotes("cvv: 123")
 
-            val restored = createViewModel("dev/", SavedStateHandle(savedState.keys().associateWith { savedState.get<Any>(it) }))
+            val restored = createViewModel("dev/", savedState.afterProcessDeath())
 
             assertEquals("cards/visa", restored.state.value.pathInput)
             assertEquals(EntryType.Card, restored.state.value.draft.type)
@@ -419,16 +433,71 @@ class NewEntryViewModelTest {
         }
 
     @Test
-    fun `an invalid path shows its error only after the user types a path`() =
+    fun `a folder path that the form opens with shows its error only after the user changes it`() =
         newEntryTest {
-            val vm = createViewModel("")
+            val vm = createViewModel("github.com/", policy = CreateEntryPolicy.autofillLogin())
             assertEquals(null, vm.state.value.pathError)
 
-            vm.updatePath("email//gmail")
-
+            vm.updatePath("github.com//")
             assertEquals("path has an empty segment", vm.state.value.pathError)
-            assertFalse(vm.state.value.canSave)
+
+            vm.updatePath("")
+            assertEquals(null, vm.state.value.pathError)
         }
+
+    @Test
+    fun `an invalid path that the form opens with shows its error at once`() =
+        newEntryTest {
+            assertEquals("path has an invalid character", createViewModel("a:b").state.value.pathError)
+        }
+
+    @Test
+    fun `a changed path is still changed after the process is killed`() =
+        newEntryTest {
+            val savedState = SavedStateHandle()
+            createViewModel("github.com/", savedState).updatePath("github.com//")
+
+            val restored = createViewModel("github.com/", savedState.afterProcessDeath())
+
+            assertEquals("path has an empty segment", restored.state.value.pathError)
+            assertTrue(restored.state.value.changed)
+        }
+
+    @Test
+    fun `the path field follows a change of the store while the form is open`() =
+        newEntryTest {
+            val vm = checkedViewModel()
+
+            indexFiles(gpgPath("dev/gitlab.com"))
+            runCurrent()
+
+            assertEquals("new in dev/ · 1 entries there", vm.state.value.pathHint)
+        }
+
+    @Test
+    fun `the path field in autofill does not react to the entry that the form saves`() =
+        newEntryTest {
+            assertEquals(setOf(NEW_PATH_FIELD), pathFieldsDuringSave(CreateEntryPolicy.autofillLogin()))
+        }
+
+    @Test
+    fun `the path field in the browser does not react to the entry that the form saves`() =
+        newEntryTest {
+            assertEquals(setOf(NEW_PATH_FIELD), pathFieldsDuringSave(CreateEntryPolicy.Browser))
+        }
+
+    private fun TestScope.pathFieldsDuringSave(policy: CreateEntryPolicy): Set<PathFieldView> {
+        val vm = checkedViewModel(policy = policy)
+        val shown = mutableSetOf<PathFieldView>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { shown += PathFieldView(it.pathError, it.pathExists, it.pathHint, it.suggestions) }
+        }
+        vm.save()
+        runCurrent()
+        finishCheck(PATH)
+        assertEquals(PATH, vm.state.value.savedPath)
+        return shown
+    }
 
     @Test
     fun `the browser suggests folders and entries but autofill suggests only folders`() =
@@ -528,5 +597,6 @@ class NewEntryViewModelTest {
     private companion object {
         const val PATH = "dev/github.com"
         const val CARD = "cards/visa"
+        val NEW_PATH_FIELD = PathFieldView(error = null, exists = false, hint = "new · creates folder dev/", suggestions = emptyList())
     }
 }
